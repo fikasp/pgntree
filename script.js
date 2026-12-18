@@ -398,6 +398,16 @@ const CONFIG = {
 	minBoardSize: 150,
 	maxBoardSize: 750,
 	boardGap: 10,
+	// Tree view
+	treeNodeSize: 160,
+	treeLabelHeight: 26,
+	treeCaptionHeight: 22,
+	treeGapDepth: 70,
+	treeGapRow: 28,
+	treeMinScale: 0.02,
+	treeMaxScale: 3,
+	treeStartBoardPx: 90,
+	treeAnimMs: 250,
 }
 
 // #endregion
@@ -419,9 +429,37 @@ const STATE = {
 		highlightColor: '#336699',
 		orientation: 'white',
 		columns: 3,
+		view: 'grid',
+		treeLayout: 'horizontal',
 	},
 	touchStartX: 0,
 	touchEndX: 0,
+	treeAll: null,
+	tree: {
+		data: null,
+		nodes: [],
+		cells: new Map(),
+		layout: null,
+		camera: { x: 0, y: 0, scale: 0.5 },
+		anim: null,
+		selected: null,
+		hover: null,
+		pathIds: new Set(),
+		infoText: '',
+		hudText: '',
+		warnings: [],
+		pieces: {},
+		ctx: null,
+		dpr: 1,
+		width: 0,
+		height: 0,
+		frame: 0,
+		pointers: new Map(),
+		drag: null,
+		pinch: null,
+		lastClick: { node: null, time: 0 },
+		lastMiddleClick: 0,
+	},
 }
 
 // #endregion
@@ -441,8 +479,20 @@ const $ = {
 
 	// Header
 	header: {
+		root: DOM.get('.header'),
 		center: DOM.get('.header__center'),
 		right: DOM.get('.header__right'),
+	},
+
+	// Tree view
+	tree: {
+		root: DOM.getById('tree'),
+		canvas: DOM.getById('tree-canvas'),
+		hud: DOM.getById('tree-hud'),
+		zoomIn: DOM.getById('btn-tree-zoom-in'),
+		zoomOut: DOM.getById('btn-tree-zoom-out'),
+		fit: DOM.getById('btn-tree-fit'),
+		home: DOM.getById('btn-tree-home'),
 	},
 
 	// Big Board Modal (wszystko w jednym miejscu)
@@ -461,6 +511,7 @@ const $ = {
 		close: DOM.getById('btn-close-settings'),
 		columns: DOM.getById('board-columns'),
 		game: DOM.getById('game-select'),
+		treeLayout: DOM.getById('tree-layout'),
 		darkColor: DOM.getById('dark-color-picker'),
 		highlightColor: DOM.getById('highlight-color-picker'),
 	},
@@ -474,6 +525,7 @@ const $ = {
 
 	// Toolbar buttons
 	toolbar: {
+		view: DOM.getById('btn-view'),
 		orientation: DOM.getById('btn-orientation'),
 		settings: DOM.getById('btn-settings'),
 		print: DOM.getById('btn-print'),
@@ -493,44 +545,18 @@ const $ = {
 //========================
 
 const Pure = {
-	// @b PGN Processing
+	// @b Game helpers
 	//------------------------
-	// Parse PGN headers into object
-	parsePGNHeaders: (pgnString) => {
-		const headers = {}
-		const headerRegex = /\[(\w+)\s+"(.*?)"\]/g
-		let match
-		while ((match = headerRegex.exec(pgnString)) !== null) {
-			headers[match[1]] = match[2]
-		}
-		return headers
+	// Title of game for the select list
+	gameTitle: (header, index) => {
+		const known = (value) => value && value !== '?'
+		if (known(header.Event)) return header.Event
+		if (known(header.White) && known(header.Black)) return `${header.White} - ${header.Black}`
+		return `Partia ${index + 1}`
 	},
 
-	// Remove comments and annotations from PGN
-	cleanPGN: (pgn) => pgn.replace(/{[^}]*}/g, '').replace(/\[%[^\]]*]/g, ''),
-
-	// Split multi-game PGN string into array
-	splitGames: (pgnString) =>
-		pgnString.includes('[Event')
-			? pgnString
-					.split('[Event ')
-					.filter(Boolean)
-					.map((g) => `[Event ${g}`)
-			: pgnString.split(/\n\s*\n/).filter((line) => line.trim().length > 0),
-
-	// Add default headers if missing
-	addDefaultHeaders: (pgn, index) => {
-		if (pgn.startsWith('[Event')) return pgn
-		return `[Event "Partia ${index + 1}"]
-[Site "Online"]
-[Date "????.??.??"]
-[Round "?"]
-[White "?"]
-[Black "?"]
-[Result "*"]
-
-${pgn}`
-	},
+	// Is tree view currently displayed
+	isTreeMode: () => STATE.settings.view === 'tree' && STATE.allGames.length > 0,
 
 	// @b Board calculations
 	//------------------------
@@ -561,7 +587,327 @@ ${pgn}`
 	getHighlightColor: () => DOM.getValue($.settings.highlightColor),
 }
 
-// #endregion
+//#endregion
+//========================
+//#region @r PGN TREE
+//========================
+// Parser PGN z wariantami + model drzewa.
+// Wymaga: chess.js (globalne Chess). Nie zależy od DOM ani od Log.
+
+const PgnTree = {
+	// @b Config
+	//------------------------
+	START_FEN: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+
+	// komentarz {..} | komentarz ;.. | NAG | nawiasy | wyniki | numer ruchu | ruch
+	TOKEN_REGEX: /\{[^}]*\}|;[^\r\n]*|\$\d+|\(|\)|1-0|0-1|1\/2-1\/2|\*|\d+\.+|[^\s(){};$]+/g,
+	HEADER_REGEX: /^\[(\w+)\s+"((?:[^"\\]|\\.)*)"\]$/,
+
+	NAG_SYMBOLS: { 1: '!', 2: '?', 3: '!!', 4: '??', 5: '!?', 6: '?!' },
+
+	// @g Pure helpers
+	//------------------------
+
+	// @b Split multi-game PGN text into game strings
+	//------------------------
+	splitGames: (pgn) => {
+		const text = pgn.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+		const games = []
+		let lines = []
+		let hasHeader = false
+		let hasMoves = false
+
+		const flush = () => {
+			if (hasHeader || hasMoves) games.push(lines.join('\n'))
+			lines = []
+			hasHeader = false
+			hasMoves = false
+		}
+
+		text.split('\n').forEach((line) => {
+			const t = line.trim()
+			if (PgnTree.HEADER_REGEX.test(t)) {
+				if (hasMoves) flush()
+				hasHeader = true
+				lines.push(line)
+			} else if (t === '') {
+				// bez nagłówków pusta linia kończy partię
+				if (hasMoves && !hasHeader) flush()
+				else lines.push(line)
+			} else {
+				hasMoves = true
+				lines.push(line)
+			}
+		})
+		flush()
+		return games
+	},
+
+	// @b Split game string into headers and movetext
+	//------------------------
+	splitHeaders: (gameText) => {
+		const headers = {}
+		const body = []
+		gameText.split('\n').forEach((line) => {
+			const m = line.trim().match(PgnTree.HEADER_REGEX)
+			if (m) headers[m[1]] = m[2].replace(/\\(["\\])/g, '$1')
+			else body.push(line)
+		})
+		return { headers, movetext: body.join('\n') }
+	},
+
+	// @b Normalize SAN token (annotations, zero castling)
+	//------------------------
+	cleanSan: (raw) => {
+		const san = raw
+			.replace(/[!?]+$/, '')
+			.replace(/e\.p\.$/, '')
+			.replace(/^0-0-0/, 'O-O-O')
+			.replace(/^0-0/, 'O-O')
+		return san === '--' || san === 'Z0' ? '' : san
+	},
+
+	// @b Strip check/mate marks (key for matching children)
+	//------------------------
+	sanKey: (san) => san.replace(/[+#]/g, ''),
+
+	// @g Tree model
+	//------------------------
+
+	// @b Create empty tree
+	//------------------------
+	createTree: (fen = PgnTree.START_FEN) => {
+		const root = {
+			id: 0,
+			parent: null,
+			children: [],
+			san: '',
+			key: '',
+			from: null,
+			to: null,
+			promotion: null,
+			color: null,
+			moveNumber: parseInt(fen.split(' ')[5], 10) || 1,
+			ply: 0,
+			moveText: '',
+			fen,
+			comment: '',
+			nags: [],
+			labels: [],
+			count: 0,
+			lastGame: -1,
+		}
+		return { startFen: fen, root, nodeCount: 1, games: [] }
+	},
+
+	// @b Add move under parent (reuses existing child with same move)
+	//------------------------
+	addMove: (tree, parent, rawSan) => {
+		const san = PgnTree.cleanSan(rawSan)
+		if (!san) return null
+
+		// szybka ścieżka: istniejące dziecko o tym samym SAN
+		let node = parent.children.find((c) => c.key === PgnTree.sanKey(san))
+		if (node) return node
+
+		// walidacja i kanoniczny SAN
+		const game = new Chess(parent.fen)
+		// najpierw ścisły SAN (szybszy), potem tolerancyjny (np. "Nge2" bez potrzeby, "e7e8q")
+		const move = game.move(san) || game.move(san, { sloppy: true })
+		if (!move) return null
+
+		const key = PgnTree.sanKey(move.san)
+		node = parent.children.find((c) => c.key === key)
+		if (node) return node
+
+		const parts = parent.fen.split(' ')
+		const moveNumber = parseInt(parts[5], 10) || 1
+		const color = move.color
+		node = {
+			id: tree.nodeCount++,
+			parent,
+			children: [],
+			san: move.san,
+			key,
+			from: move.from,
+			to: move.to,
+			promotion: move.promotion || null,
+			color,
+			moveNumber,
+			ply: parent.ply + 1,
+			moveText: color === 'w' ? `${moveNumber}. ${move.san}` : `${moveNumber}... ${move.san}`,
+			fen: game.fen(),
+			comment: '',
+			nags: [],
+			labels: [],
+			count: 0,
+			lastGame: -1,
+		}
+		parent.children.push(node)
+		return node
+	},
+
+	// @g Parsing
+	//------------------------
+
+	// @b Parse movetext of one game into tree
+	//------------------------
+	parseMovetext: (tree, movetext, gameIndex, warnings) => {
+		const tokens = movetext.match(PgnTree.TOKEN_REGEX) || []
+		const stack = []
+		let frame = { cur: tree.root, dead: false }
+		let main = tree.root
+		let result = null
+
+		const warn = (msg) => warnings.push(`Partia ${gameIndex + 1}: ${msg}`)
+
+		tokens.forEach((tok) => {
+			const c = tok[0]
+
+			// Comment
+			if (c === '{' || c === ';') {
+				const text = tok
+					.slice(1, c === '{' ? -1 : undefined)
+					.replace(/\[%[^\]]*\]/g, '')
+					.trim()
+				if (text && !frame.dead) frame.cur.comment += (frame.cur.comment ? ' ' : '') + text
+				return
+			}
+
+			// NAG
+			if (c === '$') {
+				if (!frame.dead && frame.cur !== tree.root) frame.cur.nags.push(parseInt(tok.slice(1), 10))
+				return
+			}
+
+			// Variation start: alternatywa dla ostatniego ruchu
+			if (c === '(') {
+				const alt = frame.cur.parent
+				stack.push(frame)
+				if (!alt || frame.dead) {
+					if (!alt && !frame.dead) warn('wariant przed pierwszym ruchem')
+					frame = { cur: tree.root, dead: true }
+				} else {
+					frame = { cur: alt, dead: false }
+				}
+				return
+			}
+
+			// Variation end
+			if (c === ')') {
+				if (stack.length === 0) warn('nadmiarowy nawias zamykający')
+				else frame = stack.pop()
+				return
+			}
+
+			// Result
+			if (tok === '*' || tok === '1-0' || tok === '0-1' || tok === '1/2-1/2') {
+				if (stack.length === 0) result = tok
+				return
+			}
+
+			// Move number
+			if (/^\d+\.+$/.test(tok)) return
+
+			// Move
+			if (frame.dead) return
+			const node = PgnTree.addMove(tree, frame.cur, tok)
+			if (!node) {
+				warn(`nieprawidłowy ruch "${tok}" po ${frame.cur.moveText || 'pozycji startowej'}`)
+				frame.dead = true
+				return
+			}
+			if (node.lastGame !== gameIndex) {
+				node.lastGame = gameIndex
+				node.count++
+			}
+			frame.cur = node
+			if (stack.length === 0) main = node
+		})
+
+		if (stack.length > 0) warn('niezamknięty wariant')
+		return { end: main, result }
+	},
+
+	// @b Parse PGN text into trees
+	//------------------------
+	// options.merge = true  → partie z tą samą pozycją startową trafiają do jednego drzewa
+	// options.merge = false → osobne drzewo dla każdej partii
+	parse: (pgnString, { merge = true } = {}) => {
+		const trees = []
+		const byFen = new Map()
+		const warnings = []
+
+		PgnTree.splitGames(pgnString).forEach((gameText, index) => {
+			const { headers, movetext } = PgnTree.splitHeaders(gameText)
+			const fen = headers.SetUp === '0' || !headers.FEN ? PgnTree.START_FEN : headers.FEN
+
+			let tree = merge ? byFen.get(fen) : null
+			if (!tree) {
+				tree = PgnTree.createTree(fen)
+				trees.push(tree)
+				if (merge) byFen.set(fen, tree)
+			}
+
+			const { end, result } = PgnTree.parseMovetext(tree, movetext, index, warnings)
+			const label = headers.Event && headers.Event !== '?' ? headers.Event : `Partia ${index + 1}`
+			end.labels.push(label)
+			tree.games.push({ index, header: headers, result: headers.Result || result || '*' })
+		})
+
+		return { trees, warnings }
+	},
+
+	// @g Queries
+	//------------------------
+
+	// @b Path from root (excluded) to node
+	//------------------------
+	getPath: (node) => {
+		const path = []
+		for (let n = node; n && n.parent; n = n.parent) path.push(n)
+		return path.reverse()
+	},
+
+	// @b Main line (first child chain)
+	//------------------------
+	getMainLine: (root) => {
+		const line = []
+		for (let n = root.children[0]; n; n = n.children[0]) line.push(n)
+		return line
+	},
+
+	// @b Convert path to STATE.positions shape (for the big board modal)
+	//------------------------
+	toPositions: (path) =>
+		path.map((n) => ({ fen: n.fen, moveText: n.moveText, color: n.color, from: n.from, to: n.to, node: n })),
+
+	// @b Visit all nodes (depth-first, iterative)
+	//------------------------
+	walk: (root, callback) => {
+		const stack = [root]
+		while (stack.length) {
+			const n = stack.pop()
+			callback(n)
+			for (let i = n.children.length - 1; i >= 0; i--) stack.push(n.children[i])
+		}
+	},
+
+	// @b Tree statistics
+	//------------------------
+	stats: (tree) => {
+		let leaves = 0
+		let maxPly = 0
+		PgnTree.walk(tree.root, (n) => {
+			if (n.children.length === 0) leaves++
+			if (n.ply > maxPly) maxPly = n.ply
+		})
+		return { nodes: tree.nodeCount, leaves, maxPly, games: tree.games.length }
+	},
+}
+
+//#endregion
+
 //========================
 //#region @r EFFECTS
 //========================
@@ -656,6 +1002,8 @@ const Settings = {
 			darkColor: DOM.getValue($.settings.darkColor),
 			highlightColor: DOM.getValue($.settings.highlightColor),
 			orientation: STATE.settings.orientation,
+			view: STATE.settings.view,
+			treeLayout: STATE.settings.treeLayout,
 		}
 		Log.enter.blue(settings)
 		Storage.set(CONFIG.storage_key, settings)
@@ -669,10 +1017,12 @@ const Settings = {
 		DOM.setValue($.settings.columns, STATE.settings.columns)
 		DOM.setValue($.settings.darkColor, STATE.settings.darkColor)
 		DOM.setValue($.settings.highlightColor, STATE.settings.highlightColor)
+		DOM.setValue($.settings.treeLayout, STATE.settings.treeLayout)
 		Settings.updateBoardColors()
 		Settings.updateHighlightColor()
 		Settings.updateColumnsSelect()
 		Settings.updateBoardLayout()
+		Settings.applyView()
 		Log.exit()
 	},
 
@@ -700,7 +1050,10 @@ const Settings = {
 	//------------------------
 	updateColumnsSelect: () => {
 		Log.enter()
-		if (!$.settings.columns) return
+		if (!$.settings.columns || !$.boards.clientWidth) {
+			Log.exit()
+			return
+		}
 		const containerWidth = $.boards.clientWidth - 20
 		const maxColumns = Pure.calculateMaxColumns(containerWidth)
 		DOM.clear($.settings.columns)
@@ -721,19 +1074,53 @@ const Settings = {
 
 	// @b Update game select dropdown
 	//------------------------
-	updateGameSelect: () => {
+	updateGameSelect: (selected = null) => {
 		Log.enter()
 		DOM.clear($.settings.game)
 		DOM.show($.settings.game, 'block')
-		STATE.allGames.forEach((game, index) => {
-			const event = game.header.Event || `Partia ${index + 1}`
+		if (STATE.settings.view === 'tree' && STATE.allGames.length > 1) {
 			DOM.create({
 				type: 'option',
 				parent: $.settings.game,
-				children: event,
+				children: 'Wszystkie partie (jedno drzewo)',
+				value: 'all',
+			})
+		}
+		STATE.allGames.forEach((game, index) => {
+			DOM.create({
+				type: 'option',
+				parent: $.settings.game,
+				children: game.title,
 				value: index.toString(),
 			})
 		})
+		if (selected !== null) DOM.setValue($.settings.game, selected)
+		Log.exit()
+	},
+
+	// @b Update header height variable (tree view sits below the header)
+	//------------------------
+	updateHeaderHeight: () => DOM.setCSS('--header-height', `${$.header.root.offsetHeight}px`),
+
+	// @b Switch between grid and tree view
+	//------------------------
+	applyView: () => {
+		Log.enter()
+		const treeOn = Pure.isTreeMode()
+		if (treeOn) {
+			DOM.addClass($.body, 'tree-mode')
+			DOM.hide($.boards)
+			DOM.show($.tree.root, 'block')
+		} else {
+			DOM.removeClass($.body, 'tree-mode')
+			DOM.hide($.tree.root)
+			DOM.show($.boards, 'grid')
+		}
+		DOM.setAttr($.toolbar.view, 'title', treeOn ? 'Widok siatki' : 'Widok drzewa')
+		DOM.setAttr($.toolbar.print, 'title', treeOn ? 'Zapisz widok jako PNG' : 'Drukuj')
+		Settings.updateHeaderHeight()
+		if (treeOn) TreeView.resize()
+		else Settings.updateColumnsSelect()
 		Log.exit()
 	},
 
@@ -902,6 +1289,618 @@ const Renderers = {
 
 //#endregion
 //========================
+//#region @r TREE VIEW
+//========================
+// Widok drzewa wariantów: układ, canvas, kamera (pan/zoom), zaznaczanie.
+// Węzły to miniplansze rysowane bezpośrednio na <canvas> (bez chessboard.js),
+// z poziomami szczegółowości (LOD) i rysowaniem tylko widocznych węzłów.
+
+const TreeView = {
+	// @b Init
+	//------------------------
+	init: () => {
+		Log.enter()
+		STATE.tree.ctx = $.tree.canvas.getContext('2d')
+		TreeView.loadPieces()
+		if (window.ResizeObserver) new ResizeObserver(() => TreeView.resize()).observe($.tree.root)
+		if (document.fonts) document.fonts.load('17px Play').then(() => TreeView.requestRender())
+		Log.exit()
+	},
+
+	// @b Preload piece sprites (the same images as chessboard.js)
+	//------------------------
+	loadPieces: () => {
+		const names = ['wK', 'wQ', 'wR', 'wB', 'wN', 'wP', 'bK', 'bQ', 'bR', 'bB', 'bN', 'bP']
+		names.forEach((name) => {
+			const img = new Image()
+			img.onload = () => TreeView.requestRender()
+			img.src = CONFIG.pieceThemePath.replace('{piece}', name)
+			STATE.tree.pieces[name] = img
+		})
+	},
+
+	// @g Data and layout
+	//------------------------
+
+	// @b Set tree to display
+	//------------------------
+	setTree: (tree, warnings = []) => {
+		Log.enter()
+		const T = STATE.tree
+		T.data = tree
+		T.warnings = warnings
+		T.selected = null
+		T.hover = null
+		T.pathIds = new Set()
+		T.infoText = ''
+		T.anim = null
+		DOM.setAttr($.tree.hud, 'title', warnings.join('\n'))
+		TreeView.layout()
+		TreeView.home(false)
+		Log.exit()
+	},
+
+	// @b Layout nodes (main line straight, every leaf gets its own row)
+	//------------------------
+	layout: () => {
+		const T = STATE.tree
+		if (!T.data) return
+		const B = CONFIG.treeNodeSize
+		const boxH = CONFIG.treeLabelHeight + B + CONFIG.treeCaptionHeight
+		const horizontal = STATE.settings.treeLayout !== 'vertical'
+		const stepDepth = horizontal ? B + CONFIG.treeGapDepth : boxH + CONFIG.treeGapDepth
+		const stepRow = horizontal ? boxH + CONFIG.treeGapRow : B + CONFIG.treeGapRow
+
+		// Pre-order (first child first), iteratively
+		const order = []
+		const stack = [T.data.root]
+		while (stack.length) {
+			const node = stack.pop()
+			order.push(node)
+			for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i])
+		}
+
+		// Rows: leaves consecutively, inner nodes take the row of their first child
+		let row = 0
+		order.forEach((node) => {
+			if (node.children.length === 0) node.row = row++
+		})
+		for (let i = order.length - 1; i >= 0; i--) {
+			const node = order[i]
+			if (node.children.length > 0) node.row = node.children[0].row
+		}
+
+		// Coordinates and hit-test cells
+		const cells = new Map()
+		let maxX = 0
+		let maxY = 0
+		order.forEach((node) => {
+			node.x = horizontal ? node.ply * stepDepth : node.row * stepRow
+			node.y = horizontal ? node.row * stepRow : node.ply * stepDepth
+			cells.set(node.ply * 1e6 + node.row, node)
+			maxX = Math.max(maxX, node.x + B)
+			maxY = Math.max(maxY, node.y + boxH)
+		})
+
+		T.nodes = order
+		T.cells = cells
+		T.layout = { horizontal, boxW: B, boxH, stepDepth, stepRow, width: maxX, height: maxY }
+	},
+
+	// @b Find node under screen point
+	//------------------------
+	nodeAt: (sx, sy) => {
+		const T = STATE.tree
+		if (!T.data || !T.layout) return null
+		const { camera: cam, layout: l } = T
+		const wx = (sx - cam.x) / cam.scale
+		const wy = (sy - cam.y) / cam.scale
+		const depth = Math.floor((l.horizontal ? wx : wy) / l.stepDepth)
+		const row = Math.floor((l.horizontal ? wy : wx) / l.stepRow)
+		const node = T.cells.get(depth * 1e6 + row)
+		if (!node) return null
+		if (wx < node.x || wx > node.x + l.boxW || wy < node.y || wy > node.y + l.boxH) return null
+		return node
+	},
+
+	// @g Camera
+	//------------------------
+
+	// @b Clamp zoom
+	//------------------------
+	clampScale: (scale) => Math.min(CONFIG.treeMaxScale, Math.max(CONFIG.treeMinScale, scale)),
+
+	// @b Resize canvas to container
+	//------------------------
+	resize: () => {
+		const T = STATE.tree
+		const w = $.tree.root.clientWidth
+		const h = $.tree.root.clientHeight
+		if (!w || !h) return
+		T.dpr = window.devicePixelRatio || 1
+		T.width = w
+		T.height = h
+		$.tree.canvas.width = Math.round(w * T.dpr)
+		$.tree.canvas.height = Math.round(h * T.dpr)
+		TreeView.requestRender()
+	},
+
+	// @b Move camera (optionally animated)
+	//------------------------
+	moveCamera: (target, animate = true) => {
+		const T = STATE.tree
+		if (animate) {
+			T.anim = { from: { ...T.camera }, to: target, start: performance.now(), duration: CONFIG.treeAnimMs }
+		} else {
+			T.camera = { ...target }
+			T.anim = null
+		}
+		TreeView.requestRender()
+	},
+
+	// @b Zoom around screen point
+	//------------------------
+	zoomAt: (factor, sx, sy) => {
+		const T = STATE.tree
+		T.anim = null
+		const cam = T.camera
+		const scale = TreeView.clampScale(cam.scale * factor)
+		const k = scale / cam.scale
+		T.camera = { scale, x: sx - (sx - cam.x) * k, y: sy - (sy - cam.y) * k }
+		TreeView.requestRender()
+	},
+
+	// @b Zoom extents (fit whole tree)
+	//------------------------
+	fit: (animate = true) => {
+		const T = STATE.tree
+		if (!T.data) return
+		const pad = 40
+		const { width, height } = T.layout
+		const scale = TreeView.clampScale(Math.min((T.width - 2 * pad) / width, (T.height - 2 * pad) / height))
+		TreeView.moveCamera(
+			{ scale, x: (T.width - width * scale) / 2, y: (T.height - height * scale) / 2 },
+			animate,
+		)
+	},
+
+	// @b Go to start position at readable zoom
+	//------------------------
+	home: (animate = true) => {
+		const T = STATE.tree
+		if (!T.data) return
+		const { boxW, boxH, horizontal } = T.layout
+		const root = T.data.root
+		const scale = TreeView.clampScale(CONFIG.treeStartBoardPx / CONFIG.treeNodeSize)
+		const target = horizontal
+			? { scale, x: 40 - root.x * scale, y: T.height * 0.3 - (root.y + boxH / 2) * scale }
+			: { scale, x: T.width / 2 - (root.x + boxW / 2) * scale, y: 40 - root.y * scale }
+		TreeView.moveCamera(target, animate)
+	},
+
+	// @b Center camera on node
+	//------------------------
+	centerOn: (node, animate = true) => {
+		const T = STATE.tree
+		const { boxW, boxH } = T.layout
+		const scale = T.camera.scale
+		TreeView.moveCamera(
+			{
+				scale,
+				x: T.width / 2 - (node.x + boxW / 2) * scale,
+				y: T.height / 2 - (node.y + boxH / 2) * scale,
+			},
+			animate,
+		)
+	},
+
+	// @b Scroll view only when node is outside it
+	//------------------------
+	ensureVisible: (node) => {
+		const T = STATE.tree
+		const { boxW, boxH } = T.layout
+		const { x, y, scale } = T.camera
+		const margin = 60
+		const left = node.x * scale + x
+		const top = node.y * scale + y
+		const outside =
+			left < margin ||
+			top < margin ||
+			left + boxW * scale > T.width - margin ||
+			top + boxH * scale > T.height - margin
+		if (outside) TreeView.centerOn(node)
+	},
+
+	// @g Selection
+	//------------------------
+
+	// @b Text of the line leading to node (for HUD)
+	//------------------------
+	getLineText: (node) => {
+		if (!node || !node.parent) return ''
+		const text = PgnTree.getPath(node)
+			.map((n, i) => (n.color === 'w' ? `${n.moveNumber}. ${n.san}` : i === 0 ? `${n.moveNumber}... ${n.san}` : n.san))
+			.join(' ')
+		return text.length > 90 ? '…' + text.slice(-90) : text
+	},
+
+	// @b Select node (null clears selection)
+	//------------------------
+	select: (node, ensureVisible = true) => {
+		const T = STATE.tree
+		T.selected = node
+		T.pathIds = new Set()
+		for (let n = node; n; n = n.parent) T.pathIds.add(n.id)
+		T.infoText = node ? [node.labels[0], TreeView.getLineText(node)].filter(Boolean).join('\n') : ''
+		if (node && ensureVisible) TreeView.ensureVisible(node)
+		TreeView.requestRender()
+	},
+
+	// @b Move selection: parent | child | prev | next
+	//------------------------
+	move: (direction) => {
+		const T = STATE.tree
+		if (!T.selected) {
+			TreeView.select(T.data.root)
+			return
+		}
+		const node = T.selected
+		let target = null
+		if (direction === 'parent') target = node.parent
+		else if (direction === 'child') target = node.children[0]
+		else if (node.parent) {
+			const siblings = node.parent.children
+			target = siblings[siblings.indexOf(node) + (direction === 'next' ? 1 : -1)]
+		}
+		if (target) TreeView.select(target)
+	},
+
+	// @b Open node in big board modal (line through node, continued along first children)
+	//------------------------
+	openNode: (node) => {
+		if (!node || node.ply === 0) return
+		const path = PgnTree.getPath(node)
+		const line = [...path]
+		for (let n = node.children[0]; n; n = n.children[0]) line.push(n)
+		STATE.positions = PgnTree.toPositions(line)
+		Handlers.modals.boardClick(path.length - 1)
+	},
+
+	// @b Keyboard navigation
+	//------------------------
+	keyDown: (event) => {
+		const T = STATE.tree
+		if (!T.data || ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName)) return
+		const h = T.layout.horizontal
+		const arrows = {
+			ArrowRight: h ? 'child' : 'next',
+			ArrowLeft: h ? 'parent' : 'prev',
+			ArrowDown: h ? 'next' : 'child',
+			ArrowUp: h ? 'prev' : 'parent',
+		}
+		if (arrows[event.key]) {
+			event.preventDefault()
+			TreeView.move(arrows[event.key])
+		} else if (event.key === 'Enter') TreeView.openNode(T.selected)
+		else if (event.key === 'Escape') TreeView.select(null)
+		else if (event.key === 'f' || event.key === 'F') TreeView.fit()
+		else if (event.key === 'Home') {
+			TreeView.select(T.data.root, false)
+			TreeView.home()
+		} else if (event.key === '+' || event.key === '=') Handlers.tree.zoomIn()
+		else if (event.key === '-') Handlers.tree.zoomOut()
+	},
+
+	// @g Rendering
+	//------------------------
+
+	// @b Schedule a frame
+	//------------------------
+	requestRender: () => {
+		const T = STATE.tree
+		if (T.frame) return
+		T.frame = requestAnimationFrame((now) => {
+			T.frame = 0
+			TreeView.render(now)
+		})
+	},
+
+	// @b Colors from current settings
+	//------------------------
+	getColors: () => {
+		const { darkColor, lightColor } = Pure.getBoardColors()
+		const highlight = Pure.getHighlightColor()
+		return {
+			dark: darkColor,
+			light: lightColor,
+			highlight,
+			highlightLight: Tools.lightenColor(highlight, 0.5),
+			background: '#111111',
+			text: '#cccccc',
+			edge: '#555555',
+		}
+	},
+
+	// @b Render frame
+	//------------------------
+	render: (now) => {
+		const T = STATE.tree
+		const ctx = T.ctx
+		if (!ctx || !T.width) return
+
+		// Camera animation (ease-out, zoom interpolated exponentially)
+		if (T.anim) {
+			const { from, to, start, duration } = T.anim
+			const t = Math.min(1, Math.max(0, (now - start) / duration))
+			const e = 1 - Math.pow(1 - t, 3)
+			T.camera = {
+				scale: from.scale * Math.pow(to.scale / from.scale, e),
+				x: from.x + (to.x - from.x) * e,
+				y: from.y + (to.y - from.y) * e,
+			}
+			if (t >= 1) T.anim = null
+			else TreeView.requestRender()
+		}
+
+		const colors = TreeView.getColors()
+		const { camera: cam, dpr } = T
+		ctx.setTransform(1, 0, 0, 1, 0, 0)
+		ctx.fillStyle = colors.background
+		ctx.fillRect(0, 0, $.tree.canvas.width, $.tree.canvas.height)
+		if (!T.data) return
+
+		ctx.setTransform(dpr * cam.scale, 0, 0, dpr * cam.scale, dpr * cam.x, dpr * cam.y)
+		const view = {
+			x0: -cam.x / cam.scale,
+			y0: -cam.y / cam.scale,
+			x1: (T.width - cam.x) / cam.scale,
+			y1: (T.height - cam.y) / cam.scale,
+		}
+		TreeView.drawEdges(ctx, view, colors)
+		TreeView.drawNodes(ctx, view, colors)
+		TreeView.updateHud()
+	},
+
+	// @b Draw edges (visible only)
+	//------------------------
+	drawEdges: (ctx, view, colors) => {
+		const T = STATE.tree
+		const { horizontal, boxW, boxH } = T.layout
+		const B = CONFIG.treeNodeSize
+		const L = CONFIG.treeLabelHeight
+		const normal = new Path2D()
+		const marked = new Path2D()
+
+		T.nodes.forEach((node) => {
+			const p = node.parent
+			if (!p) return
+			if (
+				Math.max(p.x, node.x) + boxW < view.x0 ||
+				Math.min(p.x, node.x) > view.x1 ||
+				Math.max(p.y, node.y) + boxH < view.y0 ||
+				Math.min(p.y, node.y) > view.y1
+			)
+				return
+			const path = T.pathIds.has(node.id) ? marked : normal
+			if (horizontal) {
+				const x1 = p.x + boxW
+				const y1 = p.y + L + B / 2
+				const x2 = node.x
+				const y2 = node.y + L + B / 2
+				const mx = (x1 + x2) / 2
+				path.moveTo(x1, y1)
+				path.bezierCurveTo(mx, y1, mx, y2, x2, y2)
+			} else {
+				const x1 = p.x + boxW / 2
+				const y1 = p.y + boxH
+				const x2 = node.x + boxW / 2
+				const y2 = node.y
+				const my = (y1 + y2) / 2
+				path.moveTo(x1, y1)
+				path.bezierCurveTo(x1, my, x2, my, x2, y2)
+			}
+		})
+
+		ctx.lineJoin = 'round'
+		ctx.lineWidth = 2 / T.camera.scale
+		ctx.strokeStyle = colors.edge
+		ctx.stroke(normal)
+		ctx.lineWidth = 3 / T.camera.scale
+		ctx.strokeStyle = colors.highlightLight
+		ctx.stroke(marked)
+	},
+
+	// @b Draw nodes (visible only)
+	//------------------------
+	drawNodes: (ctx, view, colors) => {
+		const T = STATE.tree
+		const { boxW, boxH } = T.layout
+		const boardPx = CONFIG.treeNodeSize * T.camera.scale
+		T.nodes.forEach((node) => {
+			if (node.x > view.x1 || node.x + boxW < view.x0 || node.y > view.y1 || node.y + boxH < view.y0) return
+			TreeView.drawNode(ctx, node, boardPx, colors)
+		})
+	},
+
+	// @b Draw single node with level of detail
+	//------------------------
+	drawNode: (ctx, node, boardPx, colors) => {
+		const T = STATE.tree
+		const B = CONFIG.treeNodeSize
+		const L = CONFIG.treeLabelHeight
+		const scale = T.camera.scale
+		const bx = node.x
+		const by = node.y + L
+		const selected = node === T.selected
+		const onPath = T.pathIds.has(node.id)
+
+		// Board
+		if (boardPx < 8) {
+			ctx.fillStyle = onPath ? colors.highlightLight : colors.dark
+			ctx.fillRect(bx, by, B, B)
+		} else {
+			TreeView.drawSquares(ctx, node, bx, by, colors)
+			if (boardPx >= 28) TreeView.drawPieces(ctx, node, bx, by)
+		}
+
+		// Outline
+		if (selected || onPath || node === T.hover) {
+			ctx.lineWidth = (selected ? 4 : 2.5) / scale
+			ctx.strokeStyle = selected ? '#ffffff' : onPath ? colors.highlightLight : '#888888'
+			ctx.strokeRect(bx, by, B, B)
+		}
+
+		// Move label
+		if (boardPx >= 80) {
+			const mine =
+				(STATE.settings.orientation === 'white' && node.color === 'w') ||
+				(STATE.settings.orientation === 'black' && node.color === 'b')
+			const marks = node.nags.map((n) => PgnTree.NAG_SYMBOLS[n] || '').join('')
+			ctx.font = `${mine ? 700 : 400} 17px Play, Verdana, sans-serif`
+			ctx.textAlign = 'center'
+			ctx.textBaseline = 'middle'
+			ctx.fillStyle = selected ? '#ffffff' : colors.text
+			ctx.fillText((node.moveText || 'Start') + marks, node.x + B / 2, node.y + L / 2)
+		}
+
+		// Caption (game names ending here) and number of games passing through
+		if (boardPx >= 60) {
+			const caption = TreeView.getCaption(ctx, node)
+			if (caption) {
+				ctx.font = '400 14px Play, Verdana, sans-serif'
+				ctx.textAlign = 'center'
+				ctx.textBaseline = 'middle'
+				ctx.fillStyle = colors.text
+				ctx.fillText(caption, node.x + B / 2, by + B + CONFIG.treeCaptionHeight / 2)
+			}
+			if (node.count > 1) {
+				ctx.beginPath()
+				ctx.arc(bx + B - 14, by + 14, 12, 0, Math.PI * 2)
+				ctx.fillStyle = colors.highlight
+				ctx.fill()
+				ctx.font = '700 13px Play, Verdana, sans-serif'
+				ctx.textAlign = 'center'
+				ctx.textBaseline = 'middle'
+				ctx.fillStyle = '#ffffff'
+				ctx.fillText(String(node.count), bx + B - 14, by + 14)
+			}
+		}
+	},
+
+	// @b Caption text truncated to node width (cached)
+	//------------------------
+	getCaption: (ctx, node) => {
+		if (node.caption !== undefined) return node.caption
+		if (node.labels.length === 0) return (node.caption = '')
+		let text = node.labels[0] + (node.labels.length > 1 ? ` (+${node.labels.length - 1})` : '')
+		ctx.font = '400 14px Play, Verdana, sans-serif'
+		if (ctx.measureText(text).width > CONFIG.treeNodeSize) {
+			while (text.length > 1 && ctx.measureText(text + '…').width > CONFIG.treeNodeSize) text = text.slice(0, -1)
+			text += '…'
+		}
+		return (node.caption = text)
+	},
+
+	// @b Square cell (col,row) in displayed board for square name
+	//------------------------
+	squareToCell: (name, flip) => {
+		const file = name.charCodeAt(0) - 97
+		const rank = parseInt(name[1], 10)
+		return { col: flip ? 7 - file : file, row: flip ? rank - 1 : 8 - rank }
+	},
+
+	// @b Draw squares and last move highlight
+	//------------------------
+	drawSquares: (ctx, node, bx, by, colors) => {
+		const sq = CONFIG.treeNodeSize / 8
+		const flip = STATE.settings.orientation === 'black'
+		ctx.fillStyle = colors.dark
+		ctx.fillRect(bx, by, sq * 8, sq * 8)
+		ctx.fillStyle = colors.light
+		for (let row = 0; row < 8; row++) {
+			for (let col = 0; col < 8; col++) {
+				if ((row + col) % 2 === 0) ctx.fillRect(bx + col * sq, by + row * sq, sq, sq)
+			}
+		}
+		if (node.from && node.to) {
+			;[node.from, node.to].forEach((name) => {
+				const { col, row } = TreeView.squareToCell(name, flip)
+				ctx.fillStyle = (row + col) % 2 === 0 ? colors.highlightLight : colors.highlight
+				ctx.fillRect(bx + col * sq, by + row * sq, sq, sq)
+			})
+		}
+	},
+
+	// @b Pieces of node as 64 codes (white-at-bottom order, cached)
+	//------------------------
+	getPieces: (node) => {
+		if (node.pieces) return node.pieces
+		const pieces = []
+		node.fen
+			.split(' ')[0]
+			.split('/')
+			.forEach((rank) => {
+				for (const ch of rank) {
+					if (ch >= '1' && ch <= '8') for (let i = 0; i < Number(ch); i++) pieces.push('')
+					else pieces.push((ch === ch.toUpperCase() ? 'w' : 'b') + ch.toUpperCase())
+				}
+			})
+		return (node.pieces = pieces)
+	},
+
+	// @b Draw pieces
+	//------------------------
+	drawPieces: (ctx, node, bx, by) => {
+		const sq = CONFIG.treeNodeSize / 8
+		const flip = STATE.settings.orientation === 'black'
+		const pieces = TreeView.getPieces(node)
+		for (let i = 0; i < 64; i++) {
+			const code = pieces[i]
+			if (!code) continue
+			const img = STATE.tree.pieces[code]
+			if (!img || !img.complete || !img.naturalWidth) continue
+			const file = i % 8
+			const rank = (i / 8) | 0
+			const col = flip ? 7 - file : file
+			const row = flip ? 7 - rank : rank
+			ctx.drawImage(img, bx + col * sq, by + row * sq, sq, sq)
+		}
+	},
+
+	// @b Update HUD (selected line + stats)
+	//------------------------
+	updateHud: () => {
+		const T = STATE.tree
+		const stats = `${T.data.nodeCount - 1} ruchów · ${T.data.games.length} partii · ${Math.round(T.camera.scale * 100)}%`
+		const text = [T.infoText, stats + (T.warnings.length ? ` · ⚠ ${T.warnings.length}` : '')]
+			.filter(Boolean)
+			.join('\n')
+		if (text !== T.hudText) {
+			T.hudText = text
+			DOM.setText($.tree.hud, text)
+		}
+	},
+
+	// @b Export current view as PNG
+	//------------------------
+	exportPng: () => {
+		Log.enter()
+		const T = STATE.tree
+		if (!T.data) return
+		TreeView.render(performance.now())
+		$.tree.canvas.toBlob((blob) => {
+			if (!blob) return
+			const url = URL.createObjectURL(blob)
+			const link = DOM.create({ type: 'a', href: url, download: 'PGNgrid-drzewo.png' })
+			link.click()
+			setTimeout(() => URL.revokeObjectURL(url), 1000)
+		})
+		Log.exit()
+	},
+}
+
+//#endregion
+//========================
 //#region @r LOGIC
 //========================
 
@@ -933,6 +1932,7 @@ const Logic = {
 			STATE.chessboards.length = 0
 			STATE.positions.length = 0
 			STATE.allGames.length = 0
+			STATE.treeAll = null
 
 			if (STATE.pgnString.length === 0) return
 
@@ -940,35 +1940,19 @@ const Logic = {
 			DOM.show($.header.right, 'flex')
 			DOM.show($.header.center, 'flex')
 
-			const gamesArray = Pure.splitGames(STATE.pgnString)
+			const gamesArray = PgnTree.splitGames(STATE.pgnString)
 			if (gamesArray.length === 0) throw new Error('No games found in the provided PGN.')
 
 			gamesArray.forEach((gamePgn, index) => {
-				const game = new Chess()
-				const cleanedPgn = Pure.cleanPGN(gamePgn)
-				const finalPgn = Pure.addDefaultHeaders(cleanedPgn, index)
-
-				if (game.load_pgn(finalPgn)) {
-					const headers = Pure.parsePGNHeaders(finalPgn)
-					STATE.allGames.push({ pgn: finalPgn, header: headers })
-				} else {
-					console.warn(`Could not load PGN for game: ${index + 1}`)
-				}
+				const { headers } = PgnTree.splitHeaders(gamePgn)
+				STATE.allGames.push({ pgn: gamePgn, header: headers, title: Pure.gameTitle(headers, index) })
 			})
 
-			if (STATE.allGames.length === 0) {
-				Effects.showError('Nie znaleziono żadnej partii w podanym tekście.')
-				DOM.hide($.settings.game)
-				return
-			}
-
 			if ($.settings.columns) DOM.show($.settings.columns, 'inline-block')
-			Settings.updateGameSelect()
-
-			const firstGame = STATE.allGames[0]
-			const firstGameTitle = firstGame.header.Event
-			Logic.processBoards(STATE.allGames[0].pgn)
-			DOM.setTitle('PGNgrid - ' + firstGameTitle)
+			const selected = STATE.settings.view === 'tree' && STATE.allGames.length > 1 ? 'all' : '0'
+			Settings.updateGameSelect(selected)
+			Settings.applyView()
+			Logic.showCurrent()
 		} catch (error) {
 			Log.red('Błąd podczas przetwarzania PGN:', error)
 			Effects.showError('Wystąpił błąd podczas przetwarzania PGN. Upewnij się, że format jest poprawny.')
@@ -978,7 +1962,27 @@ const Logic = {
 		}
 	},
 
-	// @b Process boards for single game
+	// @b Show game selected in header (grid or tree, depending on view)
+	//------------------------
+	showCurrent: () => {
+		Log.enter()
+		if (STATE.allGames.length === 0) {
+			Log.exit()
+			return
+		}
+		let value = DOM.getValue($.settings.game) || '0'
+		if (value === 'all' && STATE.settings.view !== 'tree') {
+			value = '0'
+			DOM.setValue($.settings.game, value)
+		}
+		const title = value === 'all' ? 'Wszystkie partie' : STATE.allGames[value].title
+		DOM.setTitle('PGNgrid - ' + title)
+		if (Pure.isTreeMode()) Logic.processTree(value)
+		else Logic.processBoards(STATE.allGames[value].pgn)
+		Log.exit()
+	},
+
+	// @b Process boards for single game (main line)
 	//------------------------
 	processBoards: (pgnToRender) => {
 		Log.enter()
@@ -987,45 +1991,65 @@ const Logic = {
 			STATE.chessboards.length = 0
 			STATE.positions = []
 
-			const game = new Chess()
-			game.load_pgn(pgnToRender)
-
-			const header = game.header()
-			const startFen = header.FEN || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
-			let startMoveNumber = 1
-
-			if (header.FEN) {
-				const fenParts = startFen.split(' ')
-				startMoveNumber = parseInt(fenParts[5], 10)
+			const { trees, warnings } = PgnTree.parse(pgnToRender, { merge: false })
+			warnings.forEach((warning) => Log.warn(warning))
+			const tree = trees[0]
+			if (!tree || tree.root.children.length === 0) {
+				Logic.noMoves()
+				return
 			}
 
-			const history = game.history({ verbose: true })
-			const tempGame = new Chess(startFen)
-
-			history.forEach((move, index) => {
-				const moveColor = move.color
-				tempGame.move(move)
-
-				const moveText =
-					moveColor === 'w'
-						? `${startMoveNumber + Math.floor(index / 2)}. ${move.san}`
-						: `${startMoveNumber + Math.floor(index / 2)}... ${move.san}`
-
-				STATE.positions.push({
-					fen: tempGame.fen(),
-					moveText: moveText,
-					color: moveColor,
-					from: move.from,
-					to: move.to,
-				})
-			})
-
+			STATE.positions = PgnTree.toPositions(PgnTree.getMainLine(tree.root))
 			Renderers.renderBoards()
 		} catch (error) {
 			Log.red('Błąd podczas renderowania partii:', error)
 			console.error('Błąd podczas renderowania partii:', error)
 		} finally {
 			Log.exit()
+		}
+	},
+
+	// @b Process tree for one game or for all games merged ('all')
+	//------------------------
+	processTree: (value) => {
+		Log.enter(value)
+		try {
+			let result
+			if (value === 'all') {
+				STATE.treeAll = STATE.treeAll || PgnTree.parse(STATE.pgnString, { merge: true })
+				result = STATE.treeAll
+				if (result.trees.length > 1) {
+					Log.warn(`Partie mają ${result.trees.length} różnych pozycji startowych, pokazano pierwsze drzewo.`)
+				}
+			} else {
+				result = PgnTree.parse(STATE.allGames[value].pgn, { merge: false })
+			}
+			result.warnings.forEach((warning) => Log.warn(warning))
+			const tree = result.trees[0]
+			if (!tree || tree.root.children.length === 0) {
+				Logic.noMoves()
+				return
+			}
+			TreeView.setTree(tree, result.warnings)
+		} catch (error) {
+			Log.red('Błąd podczas budowania drzewa:', error)
+			console.error('Błąd podczas budowania drzewa:', error)
+		} finally {
+			Log.exit()
+		}
+	},
+
+	// @b No valid moves found
+	//------------------------
+	noMoves: () => {
+		Effects.showError('Nie znaleziono żadnych poprawnych ruchów w podanym tekście.')
+		if (STATE.allGames.length <= 1) {
+			STATE.allGames.length = 0
+			DOM.clear($.boards)
+			DOM.show($.dropArea, 'flex')
+			DOM.hide($.header.right)
+			DOM.hide($.header.center)
+			Settings.applyView()
 		}
 	},
 }
@@ -1050,6 +2074,8 @@ const Handlers = {
 				Handlers.modals.closeSettingsClick(event)
 			} else if (DOM.hasClass($.error.modal, 'show-modal') && event.key === 'Escape') {
 				Effects.hideError()
+			} else if (Pure.isTreeMode()) {
+				TreeView.keyDown(event)
 			}
 			Log.exit()
 		},
@@ -1058,6 +2084,7 @@ const Handlers = {
 		//------------------------
 		resize: () => {
 			Log.start()
+			Settings.updateHeaderHeight()
 			const currentWidth = window.innerWidth
 			const currentHeight = window.innerHeight
 			const widthDifference = Math.abs(currentWidth - STATE.lastWidth)
@@ -1075,9 +2102,7 @@ const Handlers = {
 			STATE.lastHeight = currentHeight
 
 			Settings.updateColumnsSelect()
-			if (STATE.pgnString && STATE.allGames.length > 0) {
-				Logic.processBoards(STATE.allGames[DOM.getValue($.settings.game)].pgn)
-			}
+			if (STATE.allGames.length > 0 && !Pure.isTreeMode()) Logic.showCurrent()
 			if (DOM.hasClass($.bigBoard.modal, 'show-modal')) {
 				Renderers.renderBigBoard()
 			}
@@ -1097,7 +2122,8 @@ const Handlers = {
 		//------------------------
 		printBoards: () => {
 			Log.start()
-			window.print()
+			if (Pure.isTreeMode()) TreeView.exportPng()
+			else window.print()
 			Log.end()
 		},
 	},
@@ -1182,14 +2208,8 @@ const Handlers = {
 			Log.start()
 			const selectedIndex = DOM.getValue($.settings.game)
 			Log.enter(selectedIndex)
-			if (selectedIndex !== '') {
-				const selectedGame = STATE.allGames[selectedIndex]
-				const gameTitle = selectedGame.header.Event
-				Logic.processBoards(STATE.allGames[selectedIndex].pgn)
-				DOM.setTitle('PGNgrid - ' + gameTitle)
-			} else {
-				DOM.clear($.boards)
-			}
+			if (selectedIndex !== '') Logic.showCurrent()
+			else DOM.clear($.boards)
 			Log.exit()
 			Log.end()
 		},
@@ -1199,7 +2219,7 @@ const Handlers = {
 		columnsSelectChange: () => {
 			Log.start()
 			Log.enter(DOM.getValue($.settings.game))
-			Logic.processBoards(STATE.allGames[DOM.getValue($.settings.game)].pgn)
+			if (!Pure.isTreeMode()) Logic.showCurrent()
 			Settings.updateBoardLayout()
 			Settings.save()
 			Log.exit()
@@ -1216,7 +2236,8 @@ const Handlers = {
 			STATE.settings.orientation = STATE.settings.orientation === 'white' ? 'black' : 'white'
 			Log.start()
 			Log.enter(STATE.settings.orientation)
-			Renderers.renderBoards()
+			if (Pure.isTreeMode()) TreeView.requestRender()
+			else Renderers.renderBoards()
 			Settings.save()
 			Log.exit()
 			Log.end()
@@ -1228,6 +2249,7 @@ const Handlers = {
 			Log.start()
 			Log.enter()
 			Settings.updateBoardColors()
+			if (Pure.isTreeMode()) TreeView.requestRender()
 			Settings.save()
 			Log.exit()
 			Log.end()
@@ -1240,6 +2262,37 @@ const Handlers = {
 			Log.enter()
 			Settings.updateHighlightColor()
 			Renderers.highlightMoves()
+			if (Pure.isTreeMode()) TreeView.requestRender()
+			Settings.save()
+			Log.exit()
+			Log.end()
+		},
+		// @b Toggle grid / tree view
+		//------------------------
+		viewToggle: () => {
+			Log.start()
+			Log.enter()
+			STATE.settings.view = STATE.settings.view === 'tree' ? 'grid' : 'tree'
+			let selected = DOM.getValue($.settings.game)
+			if (STATE.settings.view === 'grid' && selected === 'all') selected = '0'
+			Settings.updateGameSelect(selected)
+			Settings.applyView()
+			Logic.showCurrent()
+			Settings.save()
+			Log.exit()
+			Log.end()
+		},
+
+		// @b Handle tree layout change
+		//------------------------
+		treeLayoutChange: () => {
+			Log.start()
+			Log.enter()
+			STATE.settings.treeLayout = DOM.getValue($.settings.treeLayout)
+			if (STATE.tree.data) {
+				TreeView.layout()
+				TreeView.home(false)
+			}
 			Settings.save()
 			Log.exit()
 			Log.end()
@@ -1292,6 +2345,8 @@ const Handlers = {
 				DOM.off($.bigBoard.modal, 'wheel', Handlers.navigation.wheelNavigation)
 				DOM.off($.bigBoard.board, 'touchstart', Handlers.navigation.touchStart)
 				DOM.off($.bigBoard.board, 'touchend', Handlers.navigation.touchEnd)
+				const position = STATE.positions[STATE.currentBoardIndex]
+				if (Pure.isTreeMode() && position && position.node) TreeView.select(position.node)
 			}
 			Log.exit()
 		},
@@ -1367,6 +2422,132 @@ const Handlers = {
 			else if (STATE.touchEndX > STATE.touchStartX + 50) Handlers.navigation.prevMoveClick()
 		},
 	},
+	// @g Tree view handlers
+	//------------------------
+	tree: {
+		// @b Pointer position relative to canvas
+		//------------------------
+		pointerPos: (event) => {
+			const rect = $.tree.canvas.getBoundingClientRect()
+			return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+		},
+
+		// @b Start pan / pinch
+		//------------------------
+		pointerDown: (event) => {
+			const T = STATE.tree
+			if (event.pointerType === 'mouse' && event.button > 1) return
+			event.preventDefault()
+			if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur()
+			$.tree.canvas.setPointerCapture(event.pointerId)
+			const pos = Handlers.tree.pointerPos(event)
+			T.pointers.set(event.pointerId, pos)
+			T.anim = null
+			if (T.pointers.size === 2) {
+				const [a, b] = [...T.pointers.values()]
+				T.pinch = {
+					dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+					camera: { ...T.camera },
+					mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+				}
+				T.drag = null
+			} else if (T.pointers.size === 1) {
+				T.drag = { start: pos, camera: { ...T.camera }, moved: false, button: event.button }
+			}
+		},
+
+		// @b Pan / pinch / hover
+		//------------------------
+		pointerMove: (event) => {
+			const T = STATE.tree
+			const pos = Handlers.tree.pointerPos(event)
+			if (T.pointers.has(event.pointerId)) T.pointers.set(event.pointerId, pos)
+
+			if (T.pinch && T.pointers.size >= 2) {
+				const [a, b] = [...T.pointers.values()]
+				const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1
+				const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+				const p = T.pinch
+				const scale = TreeView.clampScale((p.camera.scale * dist) / p.dist)
+				const wx = (p.mid.x - p.camera.x) / p.camera.scale
+				const wy = (p.mid.y - p.camera.y) / p.camera.scale
+				T.camera = { scale, x: mid.x - wx * scale, y: mid.y - wy * scale }
+				TreeView.requestRender()
+			} else if (T.drag) {
+				const dx = pos.x - T.drag.start.x
+				const dy = pos.y - T.drag.start.y
+				if (!T.drag.moved && Math.hypot(dx, dy) > 4) {
+					T.drag.moved = true
+					DOM.addClass($.tree.canvas, 'tree__canvas--panning')
+				}
+				if (T.drag.moved) {
+					T.camera = { ...T.drag.camera, x: T.drag.camera.x + dx, y: T.drag.camera.y + dy }
+					TreeView.requestRender()
+				}
+			} else if (event.pointerType === 'mouse') {
+				const node = TreeView.nodeAt(pos.x, pos.y)
+				if (node !== T.hover) {
+					T.hover = node
+					DOM.setStyle($.tree.canvas, 'cursor', node ? 'pointer' : '')
+					TreeView.requestRender()
+				}
+			}
+		},
+
+		// @b End pan; click selects, double click opens, double middle click fits
+		//------------------------
+		pointerUp: (event) => {
+			const T = STATE.tree
+			const pos = Handlers.tree.pointerPos(event)
+			const drag = T.drag
+			T.pointers.delete(event.pointerId)
+			if (T.pointers.size < 2) T.pinch = null
+			DOM.removeClass($.tree.canvas, 'tree__canvas--panning')
+			T.drag = null
+			if (!drag || drag.moved) return
+
+			const now = performance.now()
+			if (drag.button === 1) {
+				if (now - T.lastMiddleClick < 350) TreeView.fit()
+				T.lastMiddleClick = now
+				return
+			}
+			const node = TreeView.nodeAt(pos.x, pos.y)
+			if (node && node === T.lastClick.node && now - T.lastClick.time < 350) {
+				T.lastClick = { node: null, time: 0 }
+				TreeView.openNode(node)
+				return
+			}
+			T.lastClick = { node, time: now }
+			TreeView.select(node, false)
+		},
+
+		// @b Cancel gesture
+		//------------------------
+		pointerCancel: (event) => {
+			const T = STATE.tree
+			T.pointers.delete(event.pointerId)
+			T.pinch = null
+			T.drag = null
+			DOM.removeClass($.tree.canvas, 'tree__canvas--panning')
+		},
+
+		// @b Zoom with mouse wheel (around cursor)
+		//------------------------
+		wheel: (event) => {
+			event.preventDefault()
+			const pos = Handlers.tree.pointerPos(event)
+			const delta = event.deltaY * (event.deltaMode === 1 ? 16 : 1)
+			TreeView.zoomAt(Math.exp(-delta * (event.ctrlKey ? 0.01 : 0.0015)), pos.x, pos.y)
+		},
+
+		// @b Toolbar buttons
+		//------------------------
+		zoomIn: () => TreeView.zoomAt(1.4, STATE.tree.width / 2, STATE.tree.height / 2),
+		zoomOut: () => TreeView.zoomAt(1 / 1.4, STATE.tree.width / 2, STATE.tree.height / 2),
+		fit: () => TreeView.fit(),
+		home: () => TreeView.home(),
+	},
 }
 
 // #endregion
@@ -1403,6 +2584,7 @@ const Listeners = {
 		DOM.on($.error.ok, 'click', Handlers.modals.closeErrorClick)
 		DOM.on($.bigBoard.next, 'click', Handlers.navigation.nextMoveClick)
 		DOM.on($.bigBoard.prev, 'click', Handlers.navigation.prevMoveClick)
+		DOM.on($.toolbar.view, 'click', Handlers.settings.viewToggle)
 		DOM.on($.toolbar.orientation, 'click', Handlers.settings.orientationToggle)
 		DOM.on($.toolbar.settings, 'click', Handlers.modals.settingsClick)
 		DOM.on($.toolbar.print, 'click', Handlers.window.printBoards)
@@ -1418,6 +2600,19 @@ const Listeners = {
 		DOM.on($.settings.columns, 'change', Handlers.selects.columnsSelectChange)
 		DOM.onSelectWheel($.settings.columns, Handlers.selects.columnsSelectChange)
 		DOM.onSelectWheel($.settings.game, Handlers.selects.gameSelectChange)
+
+		// Tree view
+		DOM.on($.tree.canvas, 'pointerdown', Handlers.tree.pointerDown)
+		DOM.on($.tree.canvas, 'pointermove', Handlers.tree.pointerMove)
+		DOM.on($.tree.canvas, 'pointerup', Handlers.tree.pointerUp)
+		DOM.on($.tree.canvas, 'pointercancel', Handlers.tree.pointerCancel)
+		DOM.on($.tree.canvas, 'wheel', Handlers.tree.wheel, { passive: false })
+		DOM.on($.tree.canvas, 'contextmenu', (event) => event.preventDefault())
+		DOM.on($.tree.zoomIn, 'click', Handlers.tree.zoomIn)
+		DOM.on($.tree.zoomOut, 'click', Handlers.tree.zoomOut)
+		DOM.on($.tree.fit, 'click', Handlers.tree.fit)
+		DOM.on($.tree.home, 'click', Handlers.tree.home)
+		DOM.on($.settings.treeLayout, 'change', Handlers.settings.treeLayoutChange)
 
 		// Color Pickers
 		DOM.on($.settings.darkColor, 'input', Handlers.settings.boardColorPicker)
@@ -1437,6 +2632,7 @@ const App = {
 		Log.start('App init')
 		Log.enter()
 		Settings.load()
+		TreeView.init()
 		Settings.applyToUI()
 		Listeners.setup()
 		Log.exit()

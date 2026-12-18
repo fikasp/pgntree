@@ -43,6 +43,21 @@
 				<!-- @b Header right
 				------------------------->
 				<div id="header-right" class="header__right">
+					<!-- View (grid / tree) -->
+					<button id="btn-view" class="header__button header__button--view" title="Widok drzewa">
+						<svg class="header__icon header__icon--tree" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+							<rect x="8" y="2" width="8" height="6" />
+							<rect x="1" y="16" width="8" height="6" />
+							<rect x="15" y="16" width="8" height="6" />
+							<path d="M12 8v4M5 16v-4h14v4" />
+						</svg>
+						<svg class="header__icon header__icon--grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+							<rect x="2" y="2" width="8" height="8" />
+							<rect x="14" y="2" width="8" height="8" />
+							<rect x="2" y="14" width="8" height="8" />
+							<rect x="14" y="14" width="8" height="8" />
+						</svg>
+					</button>
 					<!-- Orientation -->
 					<button id="btn-orientation" class="header__button header__button--orientation" title="Obróć orientację">
 						<i class="fa-solid fa-rotate fa-2x"></i>
@@ -92,6 +107,20 @@
 		<div id="boards" class="board-grid"></div>
 
 		<!------------------------
+			@g TREE
+		------------------------->
+		<div id="tree" class="tree">
+			<canvas id="tree-canvas" class="tree__canvas"></canvas>
+			<div class="tree__toolbar">
+				<button id="btn-tree-zoom-in" class="tree__btn" title="Przybliż (+)">+</button>
+				<button id="btn-tree-zoom-out" class="tree__btn" title="Oddal (-)">&minus;</button>
+				<button id="btn-tree-fit" class="tree__btn" title="Dopasuj widok do całego drzewa (F)">&#x2922;</button>
+				<button id="btn-tree-home" class="tree__btn" title="Pozycja startowa (Home)">&#x2302;</button>
+			</div>
+			<div id="tree-hud" class="tree__hud"></div>
+		</div>
+
+		<!------------------------
 			@g BIG BOARD MODAL
 		------------------------->
 		<div id="big-board-modal" class="modal modal--board">
@@ -132,6 +161,12 @@
 					<!-- Board columns -->
 					<label for="board-columns" class="modal__label">Liczba kolumn:</label>
 					<select id="board-columns" class="modal__select"></select>
+					<!-- Tree layout -->
+					<label for="tree-layout" class="modal__label">Układ drzewa:</label>
+					<select id="tree-layout" class="modal__select">
+						<option value="horizontal">Poziomy</option>
+						<option value="vertical">Pionowy</option>
+					</select>
 					<!-- Dark color picker -->
 					<label for="dark-color-picker" class="modal__label">Kolor ciemnych pól:</label>
 					<input type="color" id="dark-color-picker" class="modal__color-picker" value="#888888" />
