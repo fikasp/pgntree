@@ -1,6 +1,6 @@
-# ![Logo](src/img/logo.png) PGNgrid
+# PGNtree
 
-PGNgrid to prosta i intuicyjna aplikacja webowa, która pozwala na wizualizację partii szachowych z plików PGN. Zamiast przeglądać ruchy jeden po drugim, aplikacja renderuje całą partię jako siatkę plansz szachowych, gdzie każda plansza przedstawia pozycję po kolejnym posunięciu.
+PGNtree to prosta i intuicyjna aplikacja webowa, która pozwala na wizualizację partii szachowych z plików PGN, a także na budowanie i edycję drzewa wariantów. Zamiast przeglądać ruchy jeden po drugim, aplikacja renderuje całą partię jako siatkę plansz szachowych, gdzie każda plansza przedstawia pozycję po kolejnym posunięciu.
 
 Jest to idealne narzędzie dla analityków, trenerów i miłośników szachów, którzy chcą szybko przeanalizować kluczowe momenty partii, wzorce pozycyjne lub błędy taktyczne.
 
@@ -8,7 +8,8 @@ Aplikację można przetestować pod adresem: **[https://fikasp.github.io/pgngrid
 
 ## 🔗 Główne funkcje
 
-* **Wczytywanie plików PGN:** Proste przeciągnij i upuść lub wybierz plik z komputera. Aplikacja obsługuje pliki z wieloma partiami, umożliwiając łatwe przełączanie się między nimi.
+* **Edytor drzewa wariantów:** Po uruchomieniu aplikacja pokazuje dużą szachownicę i puste drzewo. Każdy wykonany ruch trafia do drzewa (powtórzenie istniejącego ruchu nie tworzy duplikatu, a ruch z wcześniejszej pozycji tworzy nowy wariant). Gałęzie można usuwać z możliwością cofania i ponawiania, a całość zapisać do nowego pliku PGN.
+* **Wczytywanie plików PGN:** Przeciągnij plik w dowolne miejsce okna, wklej tekst (`Ctrl+V`) albo wybierz plik z komputera. Aplikacja obsługuje pliki z wieloma partiami, umożliwiając łatwe przełączanie się między nimi.
 * **Wizualizacja:** Każdy ruch w partii jest renderowany na osobnej planszy, co tworzy widok "siatki" postępu gry.
 * **Widok drzewa wariantów:** Plik PGN (także z wariantami, komentarzami i NAG-ami) jest wyświetlany jako drzewo, w którym każdy węzeł to miniplansza. Wiele partii można scalić w jedno drzewo debiutowe (liczba partii przechodzących przez węzeł jest widoczna na planszy), a nawigacja przypomina program CAD: przesuwanie, zoom względem kursora i „dopasuj do całości".
 * **Interaktywna analiza:** Możliwość powiększenia wybranej planszy w celu lepszego widoku. W trybie powiększenia, możesz przewijać kolejne ruchy za pomocą strzałek na klawiaturze lub kółka myszy.
@@ -21,7 +22,7 @@ Aplikację można przetestować pod adresem: **[https://fikasp.github.io/pgngrid
 
 ## 📄 Wskazówki użytkowania
 
-1.  **Wczytaj plik PGN:** Przeciągnij i upuść plik `.pgn` na centralny obszar strony, kliknij ikonę folderu lub wklej tekst.
+1.  **Wczytaj plik PGN:** Przeciągnij plik `.pgn` w dowolne miejsce okna, kliknij ikonę folderu lub wklej tekst (`Ctrl+V`). Możesz też od razu zacząć grać ruchy na pustej planszy.
 2.  **Przeglądaj partie:** Jeśli plik zawiera wiele partii, wybierz interesującą Cię grę z listy rozwijanej w nagłówku. Możesz również użyć kółka myszy na liście, aby szybko przechodzić do kolejnych partii.
 3.  **Powiększ widok:** Kliknij na dowolną planszę, aby ją powiększyć i przełączyć się w tryb interaktywnej analizy.
 4.  **Przewiń ruchy:** Gdy plansza jest powiększona, przewijaj ruchy za pomocą strzałek na klawiaturze (w lewo/w prawo) lub kółka myszy. Aby wrócić do widoku siatki, kliknij w dowolnym miejscu poza planszą lub naciśnij Esc.
@@ -44,6 +45,21 @@ Przełącznik „Siatka / Drzewo" znajduje się w nagłówku (ikona obok obrotu 
 | Odznacz | `Esc` |
 | Zapis widoku | ikona drukarki zapisuje bieżący widok jako PNG |
 
+### Edycja drzewa
+
+| Akcja | Sterowanie |
+| --- | --- |
+| Dodaj ruch | przeciągnij bierkę na planszy (po lewej) albo kliknij bierkę (pokażą się jej dostępne pola) i kliknij pole docelowe; ruch trafia do drzewa jako potomek zaznaczonego węzła, a przy promocji pojawia się wybór figury |
+| Utwórz wariant | zaznacz wcześniejszy węzeł (klik w drzewie lub strzałki pod planszą) i zagraj inny ruch |
+| Usuń gałąź | prawy przycisk myszy na węźle → „Usuń gałąź” (na dotyku: przytrzymanie palca), a także `Delete` lub przycisk na pasku; usuwa ruch wraz ze wszystkimi ruchami po nim |
+| Zmień kolejność wariantów | prawy przycisk myszy na węźle → „Przenieś w górę” / „Przenieś w dół”; przeniesienie pierwszego wariantu w dół zmienia linię główną |
+| Cofnij / ponów | `Ctrl+Z` / `Ctrl+Y` (lub `Ctrl+Shift+Z`) albo przyciski na pasku |
+| Nowe drzewo | przycisk „Nowe” (opcjonalnie z własnej pozycji FEN) |
+| Zapisz do PGN | przycisk „Zapisz PGN”: całe drzewo lub zaznaczona gałąź, jako jedna partia z wariantami albo osobna partia dla każdej linii |
+| Pokaż w siatce | `G` lub przycisk „Do siatki”: siatka pokazuje jedną linię (od pozycji startowej przez zaznaczony węzeł, dalej pierwszymi wariantami) |
+
+Na wąskich ekranach plansza i drzewo przełączają się zakładkami. Przy niezapisanych zmianach aplikacja pyta o potwierdzenie przed ich zastąpieniem nowym plikiem.
+
 W ustawieniach można wybrać **układ drzewa** (poziomy lub pionowy). Miniplansze są rysowane bezpośrednio na elemencie `<canvas>` z poziomami szczegółowości (przy oddaleniu zostają same kolorowe pola, figury pojawiają się po przybliżeniu) i tylko dla widocznych węzłów, dzięki czemu drzewa z tysiącami pozycji pozostają płynne.
 
 ## ⚙️ Zastosowane technologie 
@@ -58,6 +74,17 @@ W ustawieniach można wybrać **układ drzewa** (poziomy lub pionowy). Miniplans
 * **`Font Awesome`:** Biblioteka ikon.
 
 ## ⏱️ Historia wersji 
+
+* **v2.2 (2026-12-18):** 
+    * Ruchy na planszy edytora także przez dwa kliknięcia (zaznaczenie bierki z podświetleniem dostępnych pól, potem pole docelowe).
+    * Menu pod prawym przyciskiem myszy na węźle drzewa: usuń gałąź, przenieś w górę, przenieś w dół (z cofaniem i ponawianiem).
+
+* **v2.1 (2026-12-17):** 
+    * Edytor: duża plansza obok drzewa, ruchy zapisują się w drzewie (z wyborem figury przy promocji).
+    * Usuwanie gałęzi z cofaniem i ponawianiem.
+    * Zapis drzewa do PGN (całe drzewo lub gałąź; jedna partia z wariantami lub osobna partia dla każdej linii).
+    * Wybrana linia z drzewa w widoku siatki.
+    * Aplikacja startuje z pustą planszą; pliki wczytuje się przeciągnięciem w dowolne miejsce okna lub wklejeniem.
 
 * **v2.0 (2026-12-16):** 
     * Nowy widok drzewa wariantów z miniplanszami (canvas, pan/zoom, dopasowanie widoku).
@@ -106,4 +133,4 @@ W ustawieniach można wybrać **układ drzewa** (poziomy lub pionowy). Miniplans
 
 Jeśli masz pytania lub sugestie skontaktuj się ze mną pod adresem [fikasp@gmail.com](mailto:fikasp@gmail.com).
 
-Dziękuję za korzystanie z mojej interaktywnej aplikacji!
+Dziękuję za korzystanie z mojej interaktywnej aplikacji!

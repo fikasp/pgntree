@@ -376,6 +376,15 @@ const Tools = {
 		}
 	},
 
+	// @b Download text as file
+	//------------------------
+	download: (filename, text, mime = 'text/plain') => {
+		const url = URL.createObjectURL(new Blob([text], { type: `${mime};charset=utf-8` }))
+		const link = DOM.create({ type: 'a', href: url, download: filename })
+		link.click()
+		setTimeout(() => URL.revokeObjectURL(url), 1000)
+	},
+
 	// @b Lighten color
 	//------------------------
 	lightenColor: (hex, percent) =>
@@ -429,12 +438,19 @@ const STATE = {
 		highlightColor: '#336699',
 		orientation: 'white',
 		columns: 3,
-		view: 'grid',
+		view: 'tree',
 		treeLayout: 'horizontal',
 	},
 	touchStartX: 0,
 	touchEndX: 0,
 	treeAll: null,
+	source: '',
+	treeName: 'Nowe drzewo',
+	dirty: false,
+	gridNode: null,
+	edit: { undo: [], redo: [] },
+	editor: { board: null, game: null, promotion: null, selected: null, selectedNode: null, press: null },
+	menu: { node: null },
 	tree: {
 		data: null,
 		nodes: [],
@@ -459,6 +475,8 @@ const STATE = {
 		pinch: null,
 		lastClick: { node: null, time: 0 },
 		lastMiddleClick: 0,
+		needsHome: false,
+		longPress: 0,
 	},
 }
 
@@ -475,13 +493,53 @@ const $ = {
 
 	// Main areas
 	boards: DOM.getById('boards'),
-	dropArea: DOM.getById('file-drop-area'),
 
 	// Header
 	header: {
 		root: DOM.get('.header'),
 		center: DOM.get('.header__center'),
 		right: DOM.get('.header__right'),
+	},
+
+	// Workspace (toolbar + editor + tree)
+	workspace: {
+		root: DOM.getById('workspace'),
+		tabBoard: DOM.getById('btn-tab-board'),
+		tabTree: DOM.getById('btn-tab-tree'),
+		newTree: DOM.getById('btn-new'),
+		undo: DOM.getById('btn-undo'),
+		redo: DOM.getById('btn-redo'),
+		del: DOM.getById('btn-delete'),
+		grid: DOM.getById('btn-to-grid'),
+		save: DOM.getById('btn-save'),
+	},
+
+	// Editor (board panel)
+	editor: {
+		root: DOM.getById('editor'),
+		board: DOM.getById('editor-board'),
+		promotion: DOM.getById('promotion'),
+		first: DOM.getById('btn-nav-first'),
+		prev: DOM.getById('btn-nav-prev'),
+		next: DOM.getById('btn-nav-next'),
+		last: DOM.getById('btn-nav-last'),
+	},
+
+	// Context menu of tree nodes
+	menu: {
+		root: DOM.getById('tree-menu'),
+		up: DOM.getById('menu-up'),
+		down: DOM.getById('menu-down'),
+	},
+
+	// Export Modal
+	export: {
+		modal: DOM.getById('export-modal'),
+		close: DOM.getById('btn-close-export'),
+		name: DOM.getById('export-name'),
+		scope: DOM.getById('export-scope'),
+		format: DOM.getById('export-format'),
+		save: DOM.getById('btn-export-save'),
 	},
 
 	// Tree view
@@ -535,7 +593,6 @@ const $ = {
 	// File inputs
 	file: {
 		input: DOM.getById('pgn-file'),
-		pasteArea: DOM.getById('pgn-paste-area'),
 	},
 }
 
@@ -555,8 +612,15 @@ const Pure = {
 		return `Partia ${index + 1}`
 	},
 
-	// Is tree view currently displayed
-	isTreeMode: () => STATE.settings.view === 'tree' && STATE.allGames.length > 0,
+	// Is tree view (with editor) currently displayed
+	isTreeMode: () => STATE.settings.view === 'tree',
+
+	// Polish plural form (1 / 2-4 / rest)
+	plural: (n, one, few, many) => {
+		if (n === 1) return one
+		const last = n % 10
+		return last >= 2 && last <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? few : many
+	},
 
 	// @b Board calculations
 	//------------------------
@@ -893,6 +957,184 @@ const PgnTree = {
 		}
 	},
 
+	// @b Line through node: path from start + continuation along first children
+	//------------------------
+	getLine: (node) => {
+		const line = PgnTree.getPath(node)
+		for (let n = node.children[0]; n; n = n.children[0]) line.push(n)
+		return line
+	},
+
+	// @g Export
+	//------------------------
+
+	// @b Copy of tree limited to the line to node plus the whole subtree of node
+	//------------------------
+	extract: (tree, node) => {
+		const copy = (source, parent) => ({
+			...source,
+			parent,
+			children: [],
+			labels: [...source.labels],
+			nags: [...source.nags],
+		})
+		const root = copy(tree.root, null)
+		let current = root
+		PgnTree.getPath(node).forEach((step) => {
+			const clone = copy(step, current)
+			current.children.push(clone)
+			current = clone
+		})
+		const stack = [[node, current]]
+		while (stack.length) {
+			const [source, target] = stack.pop()
+			source.children.forEach((child) => {
+				const clone = copy(child, target)
+				target.children.push(clone)
+				stack.push([child, clone])
+			})
+		}
+		return { startFen: tree.startFen, root, nodeCount: tree.nodeCount, games: [] }
+	},
+
+	// @b Tag value escaping
+	//------------------------
+	escapeTag: (value) => String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"'),
+
+	// @b Today as PGN date
+	//------------------------
+	today: () => {
+		const d = new Date()
+		const p = (n) => String(n).padStart(2, '0')
+		return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())}`
+	},
+
+	// @b Header block (seven tag roster + FEN when needed)
+	//------------------------
+	buildHeaders: (tree, tags) => {
+		const all = { Event: '?', Site: '?', Date: PgnTree.today(), Round: '?', White: '?', Black: '?', Result: '*', ...tags }
+		if (tree.startFen !== PgnTree.START_FEN) {
+			all.SetUp = '1'
+			all.FEN = tree.startFen
+		}
+		return Object.entries(all)
+			.map(([key, value]) => `[${key} "${PgnTree.escapeTag(value)}"]`)
+			.join('\n')
+	},
+
+	// @b Tokens of a line; variations in parentheses (recursive only per variation)
+	//------------------------
+	// options: next(node) → next node of the line, variations(node) → alternatives written after node,
+	//          commentOf(node) → comment text or ''
+	moveTokens: (first, options) => {
+		const { next, variations, commentOf } = options
+		const out = []
+		let node = first
+		let needNumber = true
+		while (node) {
+			const number = node.color === 'w' ? `${node.moveNumber}. ` : needNumber ? `${node.moveNumber}... ` : ''
+			out.push(number + node.san)
+			needNumber = false
+			node.nags.forEach((nag) => out.push(`$${nag}`))
+			const comment = commentOf(node)
+			if (comment) {
+				out.push(`{${comment}}`)
+				needNumber = true
+			}
+			variations(node).forEach((alt) => {
+				const inner = PgnTree.moveTokens(alt, options)
+				inner[0] = '(' + inner[0]
+				inner[inner.length - 1] += ')'
+				out.push(...inner)
+				needNumber = true
+			})
+			node = next(node)
+		}
+		return out
+	},
+
+	// @b Comment text safe for PGN (labels of ending games are kept as comments)
+	//------------------------
+	commentText: (node, withLabels) =>
+		[node.comment, ...(withLabels ? node.labels : [])]
+			.filter(Boolean)
+			.join(' ')
+			.replace(/[\r\n]+/g, ' ')
+			.replace(/}/g, ')'),
+
+	// @b Wrap tokens to lines
+	//------------------------
+	wrapTokens: (tokens, width = 80) => {
+		const lines = []
+		let line = ''
+		tokens.forEach((token) => {
+			if (line && (line + ' ' + token).length > width) {
+				lines.push(line)
+				line = token
+			} else {
+				line = line ? line + ' ' + token : token
+			}
+		})
+		if (line) lines.push(line)
+		return lines.join('\n')
+	},
+
+	// @b One game with all variations
+	//------------------------
+	writeTree: (tree, name) => {
+		const commentOf = (node) => PgnTree.commentText(node, true)
+		const tokens = []
+		const rootComment = commentOf(tree.root)
+		if (rootComment) tokens.push(`{${rootComment}}`)
+		if (tree.root.children[0]) {
+			tokens.push(
+				...PgnTree.moveTokens(tree.root.children[0], {
+					next: (node) => node.children[0],
+					variations: (node) => (node === node.parent.children[0] ? node.parent.children.slice(1) : []),
+					commentOf,
+				}),
+			)
+		}
+		tokens.push('*')
+		return `${PgnTree.buildHeaders(tree, { Event: name })}\n\n${PgnTree.wrapTokens(tokens)}\n`
+	},
+
+	// @b Separate game for every ending (named games and unnamed leaves)
+	//------------------------
+	writeGames: (tree, name, from) => {
+		const ends = []
+		PgnTree.walk(from || tree.root, (node) => {
+			if (node.ply === 0) return
+			if (node.labels.length) node.labels.forEach((label) => ends.push({ node, title: label }))
+			else if (node.children.length === 0) ends.push({ node, title: null })
+		})
+		if (ends.length === 0) return ''
+		return (
+			ends
+				.map(({ node, title }, index) => {
+					const path = PgnTree.getPath(node)
+					const tokens = PgnTree.moveTokens(path[0], {
+						next: (n) => path[path.indexOf(n) + 1],
+						variations: () => [],
+						commentOf: (n) => PgnTree.commentText(n, false),
+					})
+					tokens.push('*')
+					const tags = { Event: title || `${name} - linia ${index + 1}`, Round: String(index + 1) }
+					return `${PgnTree.buildHeaders(tree, tags)}\n\n${PgnTree.wrapTokens(tokens)}\n`
+				})
+				.join('\n')
+		)
+	},
+
+	// @b Export tree to PGN text
+	//------------------------
+	// options.format: 'tree' (one game with variations) | 'games' (a game per ending)
+	// options.from: export only the line to this node and its subtree
+	toPgn: (tree, { name = 'Drzewo', format = 'tree', from = null } = {}) => {
+		if (format === 'games') return PgnTree.writeGames(tree, name, from)
+		return PgnTree.writeTree(from ? PgnTree.extract(tree, from) : tree, name)
+	},
+
 	// @b Tree statistics
 	//------------------------
 	stats: (tree) => {
@@ -990,7 +1232,7 @@ const Settings = {
 	load: () => {
 		Log.enter.blue(STATE.settings)
 		const saved = Storage.get(CONFIG.storage_key, {})
-		STATE.settings = { ...STATE.settings, ...saved }
+		STATE.settings = { ...STATE.settings, ...saved, view: 'tree' }
 		Log.exit()
 	},
 
@@ -1002,7 +1244,6 @@ const Settings = {
 			darkColor: DOM.getValue($.settings.darkColor),
 			highlightColor: DOM.getValue($.settings.highlightColor),
 			orientation: STATE.settings.orientation,
-			view: STATE.settings.view,
 			treeLayout: STATE.settings.treeLayout,
 		}
 		Log.enter.blue(settings)
@@ -1077,8 +1318,16 @@ const Settings = {
 	updateGameSelect: (selected = null) => {
 		Log.enter()
 		DOM.clear($.settings.game)
+		if (STATE.allGames.length === 0) {
+			DOM.hide($.settings.game)
+			DOM.hide($.header.center)
+			Settings.updateHeaderHeight()
+			Log.exit()
+			return
+		}
+		DOM.show($.header.center, 'flex')
 		DOM.show($.settings.game, 'block')
-		if (STATE.settings.view === 'tree' && STATE.allGames.length > 1) {
+		if (STATE.allGames.length > 1) {
 			DOM.create({
 				type: 'option',
 				parent: $.settings.game,
@@ -1095,14 +1344,15 @@ const Settings = {
 			})
 		})
 		if (selected !== null) DOM.setValue($.settings.game, selected)
+		Settings.updateHeaderHeight()
 		Log.exit()
 	},
 
-	// @b Update header height variable (tree view sits below the header)
+	// @b Update header height variable (workspace sits below the header)
 	//------------------------
 	updateHeaderHeight: () => DOM.setCSS('--header-height', `${$.header.root.offsetHeight}px`),
 
-	// @b Switch between grid and tree view
+	// @b Switch between tree view (with editor) and grid view
 	//------------------------
 	applyView: () => {
 		Log.enter()
@@ -1110,17 +1360,21 @@ const Settings = {
 		if (treeOn) {
 			DOM.addClass($.body, 'tree-mode')
 			DOM.hide($.boards)
-			DOM.show($.tree.root, 'block')
+			DOM.show($.workspace.root, 'flex')
 		} else {
 			DOM.removeClass($.body, 'tree-mode')
-			DOM.hide($.tree.root)
+			DOM.hide($.workspace.root)
 			DOM.show($.boards, 'grid')
 		}
 		DOM.setAttr($.toolbar.view, 'title', treeOn ? 'Widok siatki' : 'Widok drzewa')
 		DOM.setAttr($.toolbar.print, 'title', treeOn ? 'Zapisz widok jako PNG' : 'Drukuj')
 		Settings.updateHeaderHeight()
-		if (treeOn) TreeView.resize()
-		else Settings.updateColumnsSelect()
+		if (treeOn) {
+			TreeView.resize()
+			Editor.resize()
+		} else {
+			Settings.updateColumnsSelect()
+		}
 		Log.exit()
 	},
 
@@ -1337,6 +1591,9 @@ const TreeView = {
 		DOM.setAttr($.tree.hud, 'title', warnings.join('\n'))
 		TreeView.layout()
 		TreeView.home(false)
+		T.needsHome = !T.width
+		TreeEdit.reset()
+		Editor.sync()
 		Log.exit()
 	},
 
@@ -1385,6 +1642,7 @@ const TreeView = {
 		T.nodes = order
 		T.cells = cells
 		T.layout = { horizontal, boxW: B, boxH, stepDepth, stepRow, width: maxX, height: maxY }
+		TreeEdit.recount()
 	},
 
 	// @b Find node under screen point
@@ -1422,6 +1680,10 @@ const TreeView = {
 		T.height = h
 		$.tree.canvas.width = Math.round(w * T.dpr)
 		$.tree.canvas.height = Math.round(h * T.dpr)
+		if (T.needsHome && T.data) {
+			T.needsHome = false
+			TreeView.home(false)
+		}
 		TreeView.requestRender()
 	},
 
@@ -1534,6 +1796,7 @@ const TreeView = {
 		T.infoText = node ? [node.labels[0], TreeView.getLineText(node)].filter(Boolean).join('\n') : ''
 		if (node && ensureVisible) TreeView.ensureVisible(node)
 		TreeView.requestRender()
+		Editor.sync()
 	},
 
 	// @b Move selection: parent | child | prev | next
@@ -1570,7 +1833,27 @@ const TreeView = {
 	//------------------------
 	keyDown: (event) => {
 		const T = STATE.tree
+		if (STATE.editor.promotion) {
+			if (event.key === 'Escape') Editor.cancelPromotion()
+			return
+		}
+		if (TreeMenu.isOpen()) {
+			TreeMenu.hide()
+			if (event.key === 'Escape') return
+		}
 		if (!T.data || ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName)) return
+		const ctrl = event.ctrlKey || event.metaKey
+		if (ctrl && event.key.toLowerCase() === 'z') {
+			event.preventDefault()
+			if (event.shiftKey) TreeEdit.redo()
+			else TreeEdit.undo()
+			return
+		}
+		if (ctrl && event.key.toLowerCase() === 'y') {
+			event.preventDefault()
+			TreeEdit.redo()
+			return
+		}
 		const h = T.layout.horizontal
 		const arrows = {
 			ArrowRight: h ? 'child' : 'next',
@@ -1582,6 +1865,10 @@ const TreeView = {
 			event.preventDefault()
 			TreeView.move(arrows[event.key])
 		} else if (event.key === 'Enter') TreeView.openNode(T.selected)
+		else if (event.key === 'Delete' || event.key === 'Backspace') {
+			event.preventDefault()
+			TreeEdit.deleteBranch(T.selected)
+		} else if (event.key === 'g' || event.key === 'G') Handlers.tree.toGrid()
 		else if (event.key === 'Escape') TreeView.select(null)
 		else if (event.key === 'f' || event.key === 'F') TreeView.fit()
 		else if (event.key === 'Home') {
@@ -1871,10 +2158,14 @@ const TreeView = {
 	//------------------------
 	updateHud: () => {
 		const T = STATE.tree
-		const stats = `${T.data.nodeCount - 1} ruchów · ${T.data.games.length} partii · ${Math.round(T.camera.scale * 100)}%`
-		const text = [T.infoText, stats + (T.warnings.length ? ` · ⚠ ${T.warnings.length}` : '')]
-			.filter(Boolean)
-			.join('\n')
+		const moves = T.nodes.length - 1
+		const games = T.data.root.count
+		const parts = [`${moves} ${Pure.plural(moves, 'ruch', 'ruchy', 'ruchów')}`]
+		if (games > 0) parts.push(`${games} ${Pure.plural(games, 'partia', 'partie', 'partii')}`)
+		parts.push(`${Math.round(T.camera.scale * 100)}%`)
+		if (T.warnings.length) parts.push(`⚠ ${T.warnings.length}`)
+		if (STATE.dirty) parts.push('edytowano')
+		const text = [T.infoText, parts.join(' · ')].filter(Boolean).join('\n')
 		if (text !== T.hudText) {
 			T.hudText = text
 			DOM.setText($.tree.hud, text)
@@ -1901,14 +2192,398 @@ const TreeView = {
 
 //#endregion
 //========================
+//#region @r EDITOR
+//========================
+// Edycja drzewa: usuwanie gałęzi z cofaniem/ponawianiem (TreeEdit)
+// oraz plansza do grania ruchów, które trafiają do drzewa (Editor).
+
+const TreeEdit = {
+	// @b Reset history (new tree loaded)
+	//------------------------
+	reset: () => {
+		STATE.edit.undo = []
+		STATE.edit.redo = []
+		STATE.dirty = false
+		TreeEdit.updateButtons()
+	},
+
+	// @b Number of games in subtree (names of ending games)
+	//------------------------
+	recount: () => {
+		const nodes = STATE.tree.nodes
+		for (let i = nodes.length - 1; i >= 0; i--) {
+			const node = nodes[i]
+			node.count = node.labels.length + node.children.reduce((sum, child) => sum + child.count, 0)
+		}
+	},
+
+	// @b Enable / disable toolbar buttons
+	//------------------------
+	updateButtons: () => {
+		const T = STATE.tree
+		DOM.setDisabled($.workspace.undo, STATE.edit.undo.length === 0)
+		DOM.setDisabled($.workspace.redo, STATE.edit.redo.length === 0)
+		DOM.setDisabled($.workspace.del, !T.selected || !T.selected.parent)
+	},
+
+	// @b Re-layout after structure change (camera stays where it is)
+	//------------------------
+	refresh: () => {
+		const T = STATE.tree
+		TreeView.layout()
+		// selection inside a removed branch moves to the nearest remaining ancestor
+		let fixed = null
+		for (let n = T.selected; n && n.parent; n = n.parent) {
+			if (!n.parent.children.includes(n)) fixed = n.parent
+		}
+		if (fixed) TreeView.select(fixed, false)
+		T.hover = null
+		TreeView.requestRender()
+		TreeEdit.updateButtons()
+	},
+
+	// @b Remember operation (clears redo)
+	//------------------------
+	record: (op) => {
+		STATE.edit.undo.push(op)
+		STATE.edit.redo = []
+		STATE.dirty = true
+	},
+
+	// @b Delete node with its whole subtree
+	//------------------------
+	deleteBranch: (node) => {
+		if (!node || !node.parent) return false
+		const parent = node.parent
+		const index = parent.children.indexOf(node)
+		parent.children.splice(index, 1)
+		TreeEdit.record({ type: 'delete', node, parent, index })
+		TreeEdit.refresh()
+		TreeView.select(parent)
+		return true
+	},
+
+	// @b Move node among its siblings (dir -1 = up, +1 = down); returns success
+	//------------------------
+	moveNode: (node, dir) => {
+		if (!node || !node.parent) return false
+		const siblings = node.parent.children
+		const from = siblings.indexOf(node)
+		const to = from + dir
+		if (to < 0 || to >= siblings.length) return false
+		TreeEdit.shift({ parent: node.parent, node }, to)
+		TreeEdit.record({ type: 'move', node, parent: node.parent, from, to })
+		TreeEdit.refresh()
+		TreeView.select(node)
+		return true
+	},
+
+	// @b Put node at index among its siblings
+	//------------------------
+	shift: (op, index) => {
+		const siblings = op.parent.children
+		siblings.splice(siblings.indexOf(op.node), 1)
+		siblings.splice(index, 0, op.node)
+	},
+
+	// @b Insert / remove node (for undo and redo)
+	//------------------------
+	insert: (op) => op.parent.children.splice(op.index, 0, op.node),
+	remove: (op) => op.parent.children.splice(op.parent.children.indexOf(op.node), 1),
+
+	// @b Undo last operation
+	//------------------------
+	undo: () => {
+		const op = STATE.edit.undo.pop()
+		if (!op) return
+		if (op.type === 'delete') TreeEdit.insert(op)
+		else if (op.type === 'add') TreeEdit.remove(op)
+		else TreeEdit.shift(op, op.from)
+		STATE.edit.redo.push(op)
+		STATE.dirty = true
+		TreeEdit.refresh()
+		TreeView.select(op.type === 'add' ? op.parent : op.node)
+	},
+
+	// @b Redo operation
+	//------------------------
+	redo: () => {
+		const op = STATE.edit.redo.pop()
+		if (!op) return
+		if (op.type === 'delete') TreeEdit.remove(op)
+		else if (op.type === 'add') TreeEdit.insert(op)
+		else TreeEdit.shift(op, op.to)
+		STATE.edit.undo.push(op)
+		STATE.dirty = true
+		TreeEdit.refresh()
+		TreeView.select(op.type === 'delete' ? op.parent : op.node)
+	},
+}
+
+const Editor = {
+	// @b Init board
+	//------------------------
+	init: () => {
+		Log.enter()
+		STATE.editor.board = new Chessboard('editor-board', {
+			position: PgnTree.START_FEN,
+			draggable: true,
+			dropOffBoard: 'snapback',
+			pieceTheme: CONFIG.pieceThemePath,
+			orientation: STATE.settings.orientation,
+			showNotation: true,
+			onDragStart: Editor.onDragStart,
+			onDrop: Editor.onDrop,
+			onSnapEnd: Editor.onSnapEnd,
+		})
+		if (window.ResizeObserver) new ResizeObserver(() => Editor.resize()).observe($.editor.root)
+		Editor.sync()
+		Log.exit()
+	},
+
+	// @b Resize board to panel
+	//------------------------
+	resize: () => {
+		if (!STATE.editor.board) return
+		STATE.editor.board.resize()
+		Editor.sync()
+	},
+
+	// @b Flip board to current orientation
+	//------------------------
+	setOrientation: () => {
+		if (!STATE.editor.board) return
+		STATE.editor.board.orientation(STATE.settings.orientation)
+		Editor.sync()
+	},
+
+	// @b Show selected position and its last move
+	//------------------------
+	sync: () => {
+		const E = STATE.editor
+		const T = STATE.tree
+		TreeEdit.updateButtons()
+		if (!E.board || !T.data) return
+		const node = T.selected || T.data.root
+		E.board.position(node.fen, false)
+		DOM.getAll('#editor-board .square-55d63').forEach((square) => DOM.setStyle(square, 'backgroundColor', ''))
+		if (node.from && node.to) {
+			Effects.applyHighlight(
+				DOM.get(`#editor-board .square-${node.from}`),
+				DOM.get(`#editor-board .square-${node.to}`),
+				Pure.getHighlightColor(),
+			)
+		}
+		// click selection survives only while the position stays the same
+		if (E.selected && E.selectedNode === node) Editor.showMoves()
+		else {
+			E.selected = null
+			Editor.hideMoves()
+		}
+	},
+
+	// @b Square element by name
+	//------------------------
+	square: (name) => DOM.get(`#editor-board .square-${name}`),
+
+	// @b Select own piece and show its legal moves
+	//------------------------
+	select: (square) => {
+		const E = STATE.editor
+		E.selected = square
+		E.selectedNode = STATE.tree.selected || STATE.tree.data.root
+		Editor.showMoves()
+	},
+
+	// @b Clear selection
+	//------------------------
+	clearSelection: () => {
+		STATE.editor.selected = null
+		Editor.hideMoves()
+	},
+
+	// @b Mark selected square and its targets (dot, ring for captures)
+	//------------------------
+	showMoves: () => {
+		const E = STATE.editor
+		Editor.hideMoves()
+		if (!E.selected || !E.selectedNode) return
+		DOM.addClass(Editor.square(E.selected), 'editor-board__selected')
+		new Chess(E.selectedNode.fen).moves({ square: E.selected, verbose: true }).forEach((move) => {
+			const square = Editor.square(move.to)
+			DOM.addClass(square, 'editor-board__legal')
+			if (move.flags.includes('c') || move.flags.includes('e')) DOM.addClass(square, 'editor-board__legal--capture')
+		})
+	},
+
+	// @b Remove all move marks
+	//------------------------
+	hideMoves: () => {
+		DOM.getAll('#editor-board .square-55d63').forEach((square) => {
+			DOM.removeClass(square, 'editor-board__selected')
+			DOM.removeClass(square, 'editor-board__legal')
+			DOM.removeClass(square, 'editor-board__legal--capture')
+		})
+	},
+
+	// @b Square name under screen point (the dragged piece copy is skipped)
+	//------------------------
+	squareAtPoint: (x, y) => {
+		const elements = document.elementsFromPoint ? document.elementsFromPoint(x, y) : []
+		const element = elements.find((el) => el.dataset && el.dataset.square && $.editor.board.contains(el))
+		return element ? element.dataset.square : null
+	},
+
+	// @b Click on a square: pick a piece, then click where it should go
+	//------------------------
+	clickSquare: (square) => {
+		const E = STATE.editor
+		const T = STATE.tree
+		if (!T.data || E.promotion) return
+		const game = new Chess((T.selected || T.data.root).fen)
+		if (E.selected) {
+			const from = E.selected
+			const moves = game.moves({ square: from, verbose: true }).filter((move) => move.to === square)
+			if (moves.length > 0) {
+				Editor.clearSelection()
+				if (moves[0].promotion) Editor.askPromotion(moves[0].color, from, square)
+				else Editor.playMove(moves[0].san)
+				return
+			}
+		}
+		const piece = game.get(square)
+		if (piece && piece.color === game.turn() && !game.game_over()) {
+			if (E.selected === square) Editor.clearSelection()
+			else Editor.select(square)
+		} else {
+			Editor.clearSelection()
+		}
+	},
+
+	// @b Dragging: only the side to move, nothing while choosing promotion
+	//------------------------
+	onDragStart: (source, piece) => {
+		const E = STATE.editor
+		const T = STATE.tree
+		if (!T.data || E.promotion) return false
+		const game = new Chess((T.selected || T.data.root).fen)
+		if (game.game_over() || piece.charAt(0) !== game.turn()) return false
+		E.game = game
+	},
+
+	// @b Drop: legal move goes to the tree, anything else snaps back
+	//------------------------
+	onDrop: (source, target) => {
+		if (target === 'offboard' || source === target || !STATE.editor.game) return 'snapback'
+		const moves = STATE.editor.game.moves({ square: source, verbose: true }).filter((move) => move.to === target)
+		if (moves.length === 0) return 'snapback'
+		if (moves[0].promotion) {
+			Editor.askPromotion(moves[0].color, source, target)
+			return 'snapback'
+		}
+		Editor.playMove(moves[0].san)
+	},
+
+	// @b After snap animation make board match the tree (castling, en passant)
+	//------------------------
+	onSnapEnd: () => Editor.sync(),
+
+	// @b Add move under selected node (or reuse existing one) and select it
+	//------------------------
+	playMove: (san) => {
+		const T = STATE.tree
+		const parent = T.selected || T.data.root
+		const before = parent.children.length
+		const node = PgnTree.addMove(T.data, parent, san)
+		if (!node) return false
+		if (parent.children.length > before) TreeEdit.record({ type: 'add', node, parent, index: parent.children.length - 1 })
+		TreeEdit.refresh()
+		TreeView.select(node)
+		return true
+	},
+
+	// @b Promotion chooser
+	//------------------------
+	askPromotion: (color, from, to) => {
+		STATE.editor.promotion = { from, to }
+		DOM.getAll('#promotion .promotion__btn').forEach((button) => {
+			const piece = color + button.dataset.piece.toUpperCase()
+			DOM.setAttr(button.firstElementChild, 'src', CONFIG.pieceThemePath.replace('{piece}', piece))
+		})
+		DOM.show($.editor.promotion, 'flex')
+	},
+
+	choosePromotion: (piece) => {
+		const E = STATE.editor
+		const pending = E.promotion
+		Editor.cancelPromotion()
+		if (!pending) return
+		const game = new Chess((STATE.tree.selected || STATE.tree.data.root).fen)
+		const move = game.move({ from: pending.from, to: pending.to, promotion: piece })
+		if (move) Editor.playMove(move.san)
+	},
+
+	cancelPromotion: () => {
+		STATE.editor.promotion = null
+		DOM.hide($.editor.promotion)
+	},
+}
+
+// @b Context menu of a tree node: delete, move up, move down
+//------------------------
+const TreeMenu = {
+	isOpen: () => STATE.menu.node !== null,
+
+	show: (node, x, y) => {
+		if (!node || !node.parent) {
+			TreeMenu.hide()
+			return
+		}
+		STATE.menu.node = node
+		const siblings = node.parent.children
+		const index = siblings.indexOf(node)
+		DOM.setDisabled($.menu.up, index === 0)
+		DOM.setDisabled($.menu.down, index === siblings.length - 1)
+		DOM.show($.menu.root, 'flex')
+		const left = Math.max(0, Math.min(x, window.innerWidth - $.menu.root.offsetWidth - 4))
+		const top = Math.max(0, Math.min(y, window.innerHeight - $.menu.root.offsetHeight - 4))
+		DOM.setStyle($.menu.root, 'left', `${left}px`)
+		DOM.setStyle($.menu.root, 'top', `${top}px`)
+	},
+
+	hide: () => {
+		STATE.menu.node = null
+		DOM.hide($.menu.root)
+	},
+
+	// @b Run menu action on the node the menu was opened for
+	//------------------------
+	action: (name) => {
+		const node = STATE.menu.node
+		TreeMenu.hide()
+		if (!node) return
+		if (name === 'delete') TreeEdit.deleteBranch(node)
+		else if (name === 'up') TreeEdit.moveNode(node, -1)
+		else if (name === 'down') TreeEdit.moveNode(node, 1)
+	},
+}
+
+//#endregion
+//========================
 //#region @r LOGIC
 //========================
 
 const Logic = {
+	// @b Ask before throwing away unsaved edits
+	//------------------------
+	confirmDiscard: () =>
+		!STATE.dirty || window.confirm('Masz niezapisane zmiany w drzewie. Zastąpić je nowymi danymi?'),
+
 	// @b Handle file upload
 	//------------------------
 	handleFile: (file) => {
 		if (!file) return
+		if (!Logic.confirmDiscard()) return
 		try {
 			const reader = new FileReader()
 			reader.onload = (e) => {
@@ -1922,37 +2597,32 @@ const Logic = {
 		}
 	},
 
-	// @b Process PGN string
+	// @b Process PGN string: list of games + first tree
 	//------------------------
 	processPgn: () => {
 		Log.start()
 		Log.enter()
 		try {
-			DOM.clear($.boards)
-			STATE.chessboards.length = 0
-			STATE.positions.length = 0
-			STATE.allGames.length = 0
-			STATE.treeAll = null
-
 			if (STATE.pgnString.length === 0) return
-
-			DOM.hide($.dropArea)
-			DOM.show($.header.right, 'flex')
-			DOM.show($.header.center, 'flex')
 
 			const gamesArray = PgnTree.splitGames(STATE.pgnString)
 			if (gamesArray.length === 0) throw new Error('No games found in the provided PGN.')
 
-			gamesArray.forEach((gamePgn, index) => {
+			const games = gamesArray.map((gamePgn, index) => {
 				const { headers } = PgnTree.splitHeaders(gamePgn)
-				STATE.allGames.push({ pgn: gamePgn, header: headers, title: Pure.gameTitle(headers, index) })
+				return { pgn: gamePgn, header: headers, title: Pure.gameTitle(headers, index) }
 			})
 
-			if ($.settings.columns) DOM.show($.settings.columns, 'inline-block')
-			const selected = STATE.settings.view === 'tree' && STATE.allGames.length > 1 ? 'all' : '0'
+			const previous = { games: STATE.allGames, treeAll: STATE.treeAll }
+			STATE.allGames = games
+			STATE.treeAll = null
+			const selected = games.length > 1 ? 'all' : '0'
 			Settings.updateGameSelect(selected)
-			Settings.applyView()
-			Logic.showCurrent()
+			if (!Logic.openSource(selected)) {
+				STATE.allGames = previous.games
+				STATE.treeAll = previous.treeAll
+				Settings.updateGameSelect(STATE.source)
+			}
 		} catch (error) {
 			Log.red('Błąd podczas przetwarzania PGN:', error)
 			Effects.showError('Wystąpił błąd podczas przetwarzania PGN. Upewnij się, że format jest poprawny.')
@@ -1962,54 +2632,38 @@ const Logic = {
 		}
 	},
 
-	// @b Show game selected in header (grid or tree, depending on view)
+	// @b Open one game (or all merged) as the current tree
 	//------------------------
-	showCurrent: () => {
+	openSource: (value) => {
+		Log.enter(value)
+		const opened = Logic.processTree(value)
+		if (opened) {
+			STATE.source = value
+			STATE.gridNode = null
+			DOM.setTitle('PGNgrid - ' + STATE.treeName)
+			Logic.renderGrid()
+		}
+		Log.exit()
+		return opened
+	},
+
+	// @b Start new empty tree (from standard or custom position)
+	//------------------------
+	newTree: (fen = PgnTree.START_FEN) => {
 		Log.enter()
-		if (STATE.allGames.length === 0) {
-			Log.exit()
-			return
-		}
-		let value = DOM.getValue($.settings.game) || '0'
-		if (value === 'all' && STATE.settings.view !== 'tree') {
-			value = '0'
-			DOM.setValue($.settings.game, value)
-		}
-		const title = value === 'all' ? 'Wszystkie partie' : STATE.allGames[value].title
-		DOM.setTitle('PGNgrid - ' + title)
-		if (Pure.isTreeMode()) Logic.processTree(value)
-		else Logic.processBoards(STATE.allGames[value].pgn)
+		STATE.allGames = []
+		STATE.treeAll = null
+		STATE.source = ''
+		STATE.gridNode = null
+		STATE.treeName = 'Nowe drzewo'
+		Settings.updateGameSelect()
+		TreeView.setTree(PgnTree.createTree(fen), [])
+		DOM.setTitle('PGNgrid')
+		Logic.renderGrid()
 		Log.exit()
 	},
 
-	// @b Process boards for single game (main line)
-	//------------------------
-	processBoards: (pgnToRender) => {
-		Log.enter()
-		try {
-			DOM.clear($.boards)
-			STATE.chessboards.length = 0
-			STATE.positions = []
-
-			const { trees, warnings } = PgnTree.parse(pgnToRender, { merge: false })
-			warnings.forEach((warning) => Log.warn(warning))
-			const tree = trees[0]
-			if (!tree || tree.root.children.length === 0) {
-				Logic.noMoves()
-				return
-			}
-
-			STATE.positions = PgnTree.toPositions(PgnTree.getMainLine(tree.root))
-			Renderers.renderBoards()
-		} catch (error) {
-			Log.red('Błąd podczas renderowania partii:', error)
-			console.error('Błąd podczas renderowania partii:', error)
-		} finally {
-			Log.exit()
-		}
-	},
-
-	// @b Process tree for one game or for all games merged ('all')
+	// @b Build tree for one game or for all games merged ('all'); returns success
 	//------------------------
 	processTree: (value) => {
 		Log.enter(value)
@@ -2028,29 +2682,50 @@ const Logic = {
 			const tree = result.trees[0]
 			if (!tree || tree.root.children.length === 0) {
 				Logic.noMoves()
-				return
+				return false
 			}
+			STATE.treeName = value === 'all' ? 'Wszystkie partie' : STATE.allGames[value].title
 			TreeView.setTree(tree, result.warnings)
+			return true
 		} catch (error) {
 			Log.red('Błąd podczas budowania drzewa:', error)
 			console.error('Błąd podczas budowania drzewa:', error)
+			return false
 		} finally {
 			Log.exit()
 		}
+	},
+
+	// @b Render grid view: the line through chosen node (default: main line)
+	//------------------------
+	renderGrid: () => {
+		Log.enter()
+		if (Pure.isTreeMode()) {
+			Log.exit()
+			return
+		}
+		const T = STATE.tree
+		const node = STATE.gridNode || (T.data && T.data.root)
+		STATE.positions = node ? PgnTree.toPositions(PgnTree.getLine(node)) : []
+		if (STATE.positions.length === 0) {
+			DOM.clear($.boards)
+			STATE.chessboards.length = 0
+			DOM.create({
+				type: 'div',
+				class: 'board-grid__empty',
+				parent: $.boards,
+				children: 'Brak ruchów do wyświetlenia. Wróć do widoku drzewa i zagraj kilka ruchów.',
+			})
+		} else {
+			Renderers.renderBoards()
+		}
+		Log.exit()
 	},
 
 	// @b No valid moves found
 	//------------------------
 	noMoves: () => {
 		Effects.showError('Nie znaleziono żadnych poprawnych ruchów w podanym tekście.')
-		if (STATE.allGames.length <= 1) {
-			STATE.allGames.length = 0
-			DOM.clear($.boards)
-			DOM.show($.dropArea, 'flex')
-			DOM.hide($.header.right)
-			DOM.hide($.header.center)
-			Settings.applyView()
-		}
 	},
 }
 // #endregion
@@ -2074,6 +2749,8 @@ const Handlers = {
 				Handlers.modals.closeSettingsClick(event)
 			} else if (DOM.hasClass($.error.modal, 'show-modal') && event.key === 'Escape') {
 				Effects.hideError()
+			} else if (DOM.hasClass($.export.modal, 'show-modal') && event.key === 'Escape') {
+				Handlers.modals.closeExportClick(event)
 			} else if (Pure.isTreeMode()) {
 				TreeView.keyDown(event)
 			}
@@ -2084,6 +2761,7 @@ const Handlers = {
 		//------------------------
 		resize: () => {
 			Log.start()
+			TreeMenu.hide()
 			Settings.updateHeaderHeight()
 			const currentWidth = window.innerWidth
 			const currentHeight = window.innerHeight
@@ -2102,7 +2780,7 @@ const Handlers = {
 			STATE.lastHeight = currentHeight
 
 			Settings.updateColumnsSelect()
-			if (STATE.allGames.length > 0 && !Pure.isTreeMode()) Logic.showCurrent()
+			if (!Pure.isTreeMode()) Logic.renderGrid()
 			if (DOM.hasClass($.bigBoard.modal, 'show-modal')) {
 				Renderers.renderBigBoard()
 			}
@@ -2131,26 +2809,26 @@ const Handlers = {
 	// @g File handlers
 	//------------------------
 	file: {
-		// @b Open file picker on drop area click
+		// @b Dragging a file over the window
 		//------------------------
-		dropClick: () => $.file.input.click(),
-
-		// @b Handle drag over drop area
-		//------------------------
-		dragOver: (e) => {
+		windowDragOver: (e) => {
+			if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return
 			e.preventDefault()
-			DOM.addClass($.dropArea, 'drag-over')
+			DOM.addClass($.body, 'drag-over')
 		},
 
-		// @b Handle drag leave drop area
+		// @b Dragged file left the window
 		//------------------------
-		dragLeave: () => DOM.removeClass($.dropArea, 'drag-over'),
+		windowDragLeave: (e) => {
+			if (e.relatedTarget === null) DOM.removeClass($.body, 'drag-over')
+		},
 
-		// @b Handle file drop on drop area
+		// @b File dropped anywhere in the window
 		//------------------------
-		drop: (e) => {
+		windowDrop: (e) => {
+			if (!e.dataTransfer || e.dataTransfer.files.length === 0) return
 			e.preventDefault()
-			DOM.removeClass($.dropArea, 'drag-over')
+			DOM.removeClass($.body, 'drag-over')
 			Logic.handleFile(e.dataTransfer.files[0])
 		},
 
@@ -2187,16 +2865,17 @@ const Handlers = {
 	// @g Input handlers
 	//------------------------
 	input: {
-		// @b Handle paste area input
+		// @b Paste PGN text anywhere (outside of text fields)
 		//------------------------
-		pasteAreaInput: (event) => {
-			STATE.pgnString = DOM.getValue(event.target).trim()
-			if (STATE.pgnString.length > 0) Logic.processPgn()
+		paste: (event) => {
+			if (['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) return
+			const text = (event.clipboardData && event.clipboardData.getData('text')) || ''
+			if (!/\[Event\s|\b1\.\s*[a-hNBRQKO]/.test(text)) return
+			event.preventDefault()
+			if (!Logic.confirmDiscard()) return
+			STATE.pgnString = text.trim()
+			Logic.processPgn()
 		},
-
-		// @b Prevent paste area click propagation
-		//------------------------
-		pasteAreaClick: (event) => event.stopPropagation(),
 	},
 
 	// @g Select handlers
@@ -2206,10 +2885,11 @@ const Handlers = {
 		//------------------------
 		gameSelectChange: () => {
 			Log.start()
-			const selectedIndex = DOM.getValue($.settings.game)
-			Log.enter(selectedIndex)
-			if (selectedIndex !== '') Logic.showCurrent()
-			else DOM.clear($.boards)
+			const value = DOM.getValue($.settings.game)
+			Log.enter(value)
+			if (value !== '' && value !== STATE.source) {
+				if (!Logic.confirmDiscard() || !Logic.openSource(value)) DOM.setValue($.settings.game, STATE.source)
+			}
 			Log.exit()
 			Log.end()
 		},
@@ -2219,7 +2899,7 @@ const Handlers = {
 		columnsSelectChange: () => {
 			Log.start()
 			Log.enter(DOM.getValue($.settings.game))
-			if (!Pure.isTreeMode()) Logic.showCurrent()
+			if (!Pure.isTreeMode()) Logic.renderGrid()
 			Settings.updateBoardLayout()
 			Settings.save()
 			Log.exit()
@@ -2236,8 +2916,10 @@ const Handlers = {
 			STATE.settings.orientation = STATE.settings.orientation === 'white' ? 'black' : 'white'
 			Log.start()
 			Log.enter(STATE.settings.orientation)
-			if (Pure.isTreeMode()) TreeView.requestRender()
-			else Renderers.renderBoards()
+			if (Pure.isTreeMode()) {
+				TreeView.requestRender()
+				Editor.setOrientation()
+			} else Renderers.renderBoards()
 			Settings.save()
 			Log.exit()
 			Log.end()
@@ -2249,7 +2931,10 @@ const Handlers = {
 			Log.start()
 			Log.enter()
 			Settings.updateBoardColors()
-			if (Pure.isTreeMode()) TreeView.requestRender()
+			if (Pure.isTreeMode()) {
+				TreeView.requestRender()
+				Editor.sync()
+			}
 			Settings.save()
 			Log.exit()
 			Log.end()
@@ -2262,23 +2947,23 @@ const Handlers = {
 			Log.enter()
 			Settings.updateHighlightColor()
 			Renderers.highlightMoves()
-			if (Pure.isTreeMode()) TreeView.requestRender()
+			if (Pure.isTreeMode()) {
+				TreeView.requestRender()
+				Editor.sync()
+			}
 			Settings.save()
 			Log.exit()
 			Log.end()
 		},
-		// @b Toggle grid / tree view
+		// @b Toggle grid / tree view (the tree stays in memory)
 		//------------------------
 		viewToggle: () => {
 			Log.start()
 			Log.enter()
 			STATE.settings.view = STATE.settings.view === 'tree' ? 'grid' : 'tree'
-			let selected = DOM.getValue($.settings.game)
-			if (STATE.settings.view === 'grid' && selected === 'all') selected = '0'
-			Settings.updateGameSelect(selected)
+			if (STATE.settings.view === 'grid') STATE.gridNode = STATE.tree.selected
 			Settings.applyView()
-			Logic.showCurrent()
-			Settings.save()
+			Logic.renderGrid()
 			Log.exit()
 			Log.end()
 		},
@@ -2349,6 +3034,51 @@ const Handlers = {
 				if (Pure.isTreeMode() && position && position.node) TreeView.select(position.node)
 			}
 			Log.exit()
+		},
+
+		// @b Open export modal
+		//------------------------
+		openExportClick: () => {
+			Log.start()
+			const T = STATE.tree
+			DOM.setValue($.export.name, STATE.treeName)
+			const hasBranch = Boolean(T.selected && T.selected.parent)
+			$.export.scope.options[1].disabled = !hasBranch
+			DOM.setValue($.export.scope, 'all')
+			DOM.addClass($.export.modal, 'show-modal')
+			Log.end()
+		},
+
+		// @b Close export modal
+		//------------------------
+		closeExportClick: (event) => {
+			Log.enter()
+			if (event.key || event.target === $.export.modal || event.target === $.export.close) {
+				DOM.removeClass($.export.modal, 'show-modal')
+			}
+			Log.exit()
+		},
+
+		// @b Save tree to PGN file
+		//------------------------
+		saveExportClick: () => {
+			Log.start()
+			const T = STATE.tree
+			const name = DOM.getValue($.export.name).trim() || 'Drzewo'
+			const scope = DOM.getValue($.export.scope)
+			const format = DOM.getValue($.export.format)
+			const from = scope === 'branch' && T.selected && T.selected.parent ? T.selected : null
+			const pgn = T.nodes.length > 1 ? PgnTree.toPgn(T.data, { name, format, from }) : ''
+			DOM.removeClass($.export.modal, 'show-modal')
+			if (!pgn) {
+				Effects.showError('Brak ruchów do zapisania.')
+			} else {
+				Tools.download(`${name.replace(/[\\/:*?"<>|]+/g, '_')}.pgn`, pgn, 'application/x-chess-pgn')
+				STATE.treeName = name
+				if (!from) STATE.dirty = false
+				TreeView.requestRender()
+			}
+			Log.end()
 		},
 
 		// @b Close error modal
@@ -2453,6 +3183,16 @@ const Handlers = {
 				T.drag = null
 			} else if (T.pointers.size === 1) {
 				T.drag = { start: pos, camera: { ...T.camera }, moved: false, button: event.button }
+				// touch: long press opens the context menu
+				if (event.pointerType !== 'mouse') {
+					const { clientX, clientY } = event
+					clearTimeout(T.longPress)
+					T.longPress = setTimeout(() => {
+						if (!T.drag || T.drag.moved || T.pointers.size !== 1) return
+						T.drag.moved = true
+						Handlers.tree.contextMenu({ preventDefault() {}, clientX, clientY })
+					}, 500)
+				}
 			}
 		},
 
@@ -2478,6 +3218,7 @@ const Handlers = {
 				const dy = pos.y - T.drag.start.y
 				if (!T.drag.moved && Math.hypot(dx, dy) > 4) {
 					T.drag.moved = true
+					clearTimeout(T.longPress)
 					DOM.addClass($.tree.canvas, 'tree__canvas--panning')
 				}
 				if (T.drag.moved) {
@@ -2500,6 +3241,7 @@ const Handlers = {
 			const T = STATE.tree
 			const pos = Handlers.tree.pointerPos(event)
 			const drag = T.drag
+			clearTimeout(T.longPress)
 			T.pointers.delete(event.pointerId)
 			if (T.pointers.size < 2) T.pinch = null
 			DOM.removeClass($.tree.canvas, 'tree__canvas--panning')
@@ -2526,6 +3268,7 @@ const Handlers = {
 		//------------------------
 		pointerCancel: (event) => {
 			const T = STATE.tree
+			clearTimeout(T.longPress)
 			T.pointers.delete(event.pointerId)
 			T.pinch = null
 			T.drag = null
@@ -2536,9 +3279,35 @@ const Handlers = {
 		//------------------------
 		wheel: (event) => {
 			event.preventDefault()
+			TreeMenu.hide()
 			const pos = Handlers.tree.pointerPos(event)
 			const delta = event.deltaY * (event.deltaMode === 1 ? 16 : 1)
 			TreeView.zoomAt(Math.exp(-delta * (event.ctrlKey ? 0.01 : 0.0015)), pos.x, pos.y)
+		},
+
+		// @b Right click on a node: select it and open its menu
+		//------------------------
+		contextMenu: (event) => {
+			event.preventDefault()
+			const pos = Handlers.tree.pointerPos(event)
+			const node = TreeView.nodeAt(pos.x, pos.y)
+			if (!node) {
+				TreeMenu.hide()
+				return
+			}
+			TreeView.select(node, false)
+			TreeMenu.show(node, event.clientX, event.clientY)
+		},
+
+		// @b Show line through selected node in grid view
+		//------------------------
+		toGrid: () => {
+			Log.start()
+			STATE.settings.view = 'grid'
+			STATE.gridNode = STATE.tree.selected
+			Settings.applyView()
+			Logic.renderGrid()
+			Log.end()
 		},
 
 		// @b Toolbar buttons
@@ -2547,6 +3316,96 @@ const Handlers = {
 		zoomOut: () => TreeView.zoomAt(1 / 1.4, STATE.tree.width / 2, STATE.tree.height / 2),
 		fit: () => TreeView.fit(),
 		home: () => TreeView.home(),
+	},
+
+	// @g Editor handlers
+	//------------------------
+	editor: {
+		// @b New empty tree (optionally from custom position)
+		//------------------------
+		newTree: () => {
+			Log.start()
+			if (!Logic.confirmDiscard()) {
+				Log.end()
+				return
+			}
+			const answer = window.prompt('Pozycja startowa w notacji FEN (puste = pozycja początkowa):', '')
+			if (answer === null) {
+				Log.end()
+				return
+			}
+			const fen = answer.trim()
+			if (fen && !new Chess().validate_fen(fen).valid) Effects.showError('Nieprawidłowy zapis FEN.')
+			else Logic.newTree(fen || PgnTree.START_FEN)
+			Log.end()
+		},
+
+		// @b Undo / redo / delete selected branch
+		//------------------------
+		undo: () => TreeEdit.undo(),
+		redo: () => TreeEdit.redo(),
+		deleteBranch: () => TreeEdit.deleteBranch(STATE.tree.selected),
+
+		// @b Step through the tree from the board panel
+		//------------------------
+		first: () => TreeView.select(STATE.tree.data.root),
+		prev: () => TreeView.move('parent'),
+		next: () => TreeView.move('child'),
+		last: () => {
+			let node = STATE.tree.selected || STATE.tree.data.root
+			while (node.children[0]) node = node.children[0]
+			TreeView.select(node)
+		},
+
+		// @b Tabs (narrow screens): board / tree
+		//------------------------
+		tabBoard: () => {
+			DOM.removeClass($.workspace.root, 'workspace--show-tree')
+			Editor.resize()
+		},
+		tabTree: () => {
+			DOM.addClass($.workspace.root, 'workspace--show-tree')
+			TreeView.resize()
+		},
+
+		// @b Board press / release: a click (without moving) on one square selects or moves
+		//------------------------
+		boardPointerDown: (event) => {
+			if (event.pointerType === 'mouse' && event.button !== 0) return
+			STATE.editor.press = {
+				x: event.clientX,
+				y: event.clientY,
+				square: Editor.squareAtPoint(event.clientX, event.clientY),
+			}
+		},
+		boardPointerUp: (event) => {
+			const press = STATE.editor.press
+			STATE.editor.press = null
+			if (!press || !press.square) return
+			if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return
+			if (Editor.squareAtPoint(event.clientX, event.clientY) === press.square) Editor.clickSquare(press.square)
+		},
+		boardPointerCancel: () => {
+			STATE.editor.press = null
+		},
+
+		// @b Context menu: click on item / outside
+		//------------------------
+		menuClick: (event) => {
+			const button = event.target.closest('.context-menu__item')
+			if (button && !button.disabled) TreeMenu.action(button.dataset.action)
+		},
+		documentPointerDown: (event) => {
+			if (TreeMenu.isOpen() && !$.menu.root.contains(event.target)) TreeMenu.hide()
+		},
+
+		// @b Promotion chooser click
+		//------------------------
+		promotionClick: (event) => {
+			const button = event.target.closest('.promotion__btn')
+			if (button) Editor.choosePromotion(button.dataset.piece)
+			else Editor.cancelPromotion()
+		},
 	},
 }
 
@@ -2566,16 +3425,13 @@ const Listeners = {
 		DOM.on($.bigBoard.modal, 'click', Handlers.modals.closeBoardClick)
 		DOM.on($.settings.modal, 'click', Handlers.modals.closeSettingsClick)
 		DOM.on($.error.modal, 'click', Handlers.modals.closeErrorClick)
+		DOM.on($.export.modal, 'click', Handlers.modals.closeExportClick)
 
-		// Paste/Input Area
-		DOM.on($.file.pasteArea, 'input', Handlers.input.pasteAreaInput)
-		DOM.on($.file.pasteArea, 'click', Handlers.input.pasteAreaClick)
-
-		// File Drop Area
-		DOM.on($.dropArea, 'click', Handlers.file.dropClick)
-		DOM.on($.dropArea, 'dragover', Handlers.file.dragOver)
-		DOM.on($.dropArea, 'dragleave', Handlers.file.dragLeave)
-		DOM.on($.dropArea, 'drop', Handlers.file.drop)
+		// Drop file / paste text anywhere in the window
+		DOM.on(window, 'dragover', Handlers.file.windowDragOver)
+		DOM.on(window, 'dragleave', Handlers.file.windowDragLeave)
+		DOM.on(window, 'drop', Handlers.file.windowDrop)
+		DOM.on(document, 'paste', Handlers.input.paste)
 
 		// Buttons
 		DOM.on($.bigBoard.close, 'click', Handlers.modals.closeBoardClick)
@@ -2601,13 +3457,35 @@ const Listeners = {
 		DOM.onSelectWheel($.settings.columns, Handlers.selects.columnsSelectChange)
 		DOM.onSelectWheel($.settings.game, Handlers.selects.gameSelectChange)
 
+		// Workspace toolbar and editor
+		DOM.on($.workspace.newTree, 'click', Handlers.editor.newTree)
+		DOM.on($.workspace.undo, 'click', Handlers.editor.undo)
+		DOM.on($.workspace.redo, 'click', Handlers.editor.redo)
+		DOM.on($.workspace.del, 'click', Handlers.editor.deleteBranch)
+		DOM.on($.workspace.grid, 'click', Handlers.tree.toGrid)
+		DOM.on($.workspace.save, 'click', Handlers.modals.openExportClick)
+		DOM.on($.workspace.tabBoard, 'click', Handlers.editor.tabBoard)
+		DOM.on($.workspace.tabTree, 'click', Handlers.editor.tabTree)
+		DOM.on($.editor.first, 'click', Handlers.editor.first)
+		DOM.on($.editor.prev, 'click', Handlers.editor.prev)
+		DOM.on($.editor.next, 'click', Handlers.editor.next)
+		DOM.on($.editor.last, 'click', Handlers.editor.last)
+		DOM.on($.editor.promotion, 'click', Handlers.editor.promotionClick)
+		DOM.on($.export.close, 'click', Handlers.modals.closeExportClick)
+		DOM.on($.export.save, 'click', Handlers.modals.saveExportClick)
+
 		// Tree view
 		DOM.on($.tree.canvas, 'pointerdown', Handlers.tree.pointerDown)
 		DOM.on($.tree.canvas, 'pointermove', Handlers.tree.pointerMove)
 		DOM.on($.tree.canvas, 'pointerup', Handlers.tree.pointerUp)
 		DOM.on($.tree.canvas, 'pointercancel', Handlers.tree.pointerCancel)
 		DOM.on($.tree.canvas, 'wheel', Handlers.tree.wheel, { passive: false })
-		DOM.on($.tree.canvas, 'contextmenu', (event) => event.preventDefault())
+		DOM.on($.tree.canvas, 'contextmenu', Handlers.tree.contextMenu)
+		DOM.on($.menu.root, 'click', Handlers.editor.menuClick)
+		DOM.on(document, 'pointerdown', Handlers.editor.documentPointerDown)
+		DOM.on($.editor.board, 'pointerdown', Handlers.editor.boardPointerDown)
+		DOM.on($.editor.board, 'pointerup', Handlers.editor.boardPointerUp)
+		DOM.on($.editor.board, 'pointercancel', Handlers.editor.boardPointerCancel)
 		DOM.on($.tree.zoomIn, 'click', Handlers.tree.zoomIn)
 		DOM.on($.tree.zoomOut, 'click', Handlers.tree.zoomOut)
 		DOM.on($.tree.fit, 'click', Handlers.tree.fit)
@@ -2633,8 +3511,17 @@ const App = {
 		Log.enter()
 		Settings.load()
 		TreeView.init()
+		DOM.show($.header.right, 'flex')
 		Settings.applyToUI()
+		Editor.init()
+		Logic.newTree()
 		Listeners.setup()
+		window.onbeforeunload = (event) => {
+			if (!STATE.dirty) return undefined
+			event.preventDefault()
+			event.returnValue = ''
+			return ''
+		}
 		Log.exit()
 		Log.end()
 	},
