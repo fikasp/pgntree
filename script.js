@@ -1,12 +1,38 @@
-// @p PGNgrid
+// @p PGNtree
 //========================
-//#region @r UTILS
+//#region @r CONFIG
+//========================
+const CONFIG = {
+	storage_key: 'PGN_settings',
+	pieceThemePath: 'img/{piece}.png',
+	minBoardSize: 150,
+	maxBoardSize: 750,
+	boardGap: 10,
+	// Tree view
+	treeNodeSize: 160,
+	treeLabelHeight: 26,
+	treeCaptionHeight: 22,
+	treeGapDepth: 70,
+	treeGapRow: 28,
+	treeMinScale: 0.02,
+	treeMaxScale: 3,
+	treeStartBoardPx: 90,
+	treeAnimMs: 250,
+	// Engine
+	enginePath: 'vendor/stockfish/stockfish-19-lite-single.js',
+	engineHashMb: 32,
+	engineWatchMs: 5000,
+	editorMinBoard: 180,
+	engineBarMinDepth: 8,
+}
+// #endregion
+//========================
+//#region @r UTILITIES
 //========================
 // @g Logger
 //------------------------
 const Log = {
-	// @b Config
-	//------------------------
+	// Config
 	config: {
 		active: true,
 		maxDepth: Infinity,
@@ -23,9 +49,6 @@ const Log = {
 		white: { active: true, style: 'color: white;' },
 		yellow: { active: true, style: 'color: yellow;' },
 	},
-
-	// @b Private
-	//------------------------
 
 	// Depth
 	_depth: 0,
@@ -111,9 +134,6 @@ const Log = {
 		}
 		console.log(message, ...styles)
 	},
-
-	// @b Public
-	//------------------------
 
 	// Enter
 	enter(...data) {
@@ -234,36 +254,31 @@ const Storage = {
 // @g DOM API
 //------------------------
 const DOM = {
-	// @b Selectors
-	//------------------------
+	// Selectors
 	get: (selector) => document.querySelector(selector),
 	getAll: (selector) => document.querySelectorAll(selector),
 	getById: (id) => document.getElementById(id),
 
-	// @b Properties
-	//------------------------
+	// Properties
 	getValue: (element) => element?.value || '',
 	setValue: (element, value) => element && (element.value = value),
 	setDisabled: (element, disabled) => element && (element.disabled = disabled),
 	isDisabled: (element) => element?.disabled || false,
 
-	// @b Content
-	//------------------------
+	// Content
 	clear: (element) => element && (element.innerHTML = ''),
 	setHTML: (element, html) => element && (element.innerHTML = html),
 	setText: (element, text) => element && (element.innerText = text),
 	getText: (element) => element?.innerText || '',
 	getHTML: (element) => element?.innerHTML || '',
 
-	// @b Classes
-	//------------------------
+	// Classes
 	addClass: (element, className) => element?.classList.add(className),
 	removeClass: (element, className) => element?.classList.remove(className),
 	toggleClass: (element, className) => element?.classList.toggle(className),
 	hasClass: (element, className) => element?.classList.contains(className) || false,
 
-	// @b Styles
-	//------------------------
+	// Styles
 	setStyle: (element, property, value) => {
 		if (!element) return
 		if (typeof property === 'object') {
@@ -275,21 +290,18 @@ const DOM = {
 	getStyle: (element, property) => (element ? getComputedStyle(element)[property] : null),
 	setCSS: (property, value) => document.documentElement.style.setProperty(property, value),
 
-	// @b Attributes
-	//------------------------
+	// Attributes
 	getAttr: (element, name) => element?.getAttribute(name),
 	setAttr: (element, name, value) => element?.setAttribute(name, value),
 	removeAttr: (element, name) => element?.removeAttribute(name),
 	hasAttr: (element, name) => element?.hasAttribute(name) || false,
 
-	// @b Visibility
-	//------------------------
+	// Visibility
 	hide: (element) => element && (element.style.display = 'none'),
 	show: (element, display = 'block') => element && (element.style.display = display),
 	isVisible: (element) => (element ? element.style.display !== 'none' : false),
 
-	// @b Events
-	//------------------------
+	// Events
 	on: (element, event, handler, options) => element?.addEventListener(event, handler, options),
 	off: (element, event, handler, options) => element?.removeEventListener(event, handler, options),
 	trigger: (element, eventName) => {
@@ -312,8 +324,7 @@ const DOM = {
 		})
 	},
 
-	// @b Manipulation
-	//------------------------
+	// Manipulation
 	remove: (element) => element?.remove(),
 	append: (parent, child) => parent?.appendChild(child),
 	create: ({ type = 'div', parent, children, listeners, dataset, ...attributes }) => {
@@ -347,8 +358,7 @@ const DOM = {
 		return element
 	},
 
-	// @b Document
-	//------------------------
+	// Document
 	setFavicon: (canvas) => {
 		const existingLink = DOM.get("link[rel='icon']")
 		if (existingLink) DOM.remove(existingLink)
@@ -366,8 +376,7 @@ const DOM = {
 // @g Tools
 //------------------------
 const Tools = {
-	// @b Debounce
-	//------------------------
+	// Debounce
 	debounce: (func, delay) => {
 		let timeoutId
 		return function (...args) {
@@ -376,8 +385,7 @@ const Tools = {
 		}
 	},
 
-	// @b Download text as file
-	//------------------------
+	// Download text as file
 	download: (filename, text, mime = 'text/plain') => {
 		const url = URL.createObjectURL(new Blob([text], { type: `${mime};charset=utf-8` }))
 		const link = DOM.create({ type: 'a', href: url, download: filename })
@@ -385,8 +393,7 @@ const Tools = {
 		setTimeout(() => URL.revokeObjectURL(url), 1000)
 	},
 
-	// @b Lighten color
-	//------------------------
+	// Lighten color
 	lightenColor: (hex, percent) =>
 		'#' +
 		hex.slice(1).replace(/../g, (c) =>
@@ -394,29 +401,6 @@ const Tools = {
 				.toString(16)
 				.padStart(2, '0'),
 		),
-}
-
-// #endregion
-//========================
-//#region @r CONFIG
-//========================
-
-const CONFIG = {
-	storage_key: 'PGN_settings',
-	pieceThemePath: 'img/{piece}.png',
-	minBoardSize: 150,
-	maxBoardSize: 750,
-	boardGap: 10,
-	// Tree view
-	treeNodeSize: 160,
-	treeLabelHeight: 26,
-	treeCaptionHeight: 22,
-	treeGapDepth: 70,
-	treeGapRow: 28,
-	treeMinScale: 0.02,
-	treeMaxScale: 3,
-	treeStartBoardPx: 90,
-	treeAnimMs: 250,
 }
 
 // #endregion
@@ -440,6 +424,10 @@ const STATE = {
 		columns: 3,
 		view: 'tree',
 		treeLayout: 'horizontal',
+		engine: false,
+		engineLines: 3,
+		engineDepth: '20',
+		engineArrows: 'on',
 	},
 	touchStartX: 0,
 	touchEndX: 0,
@@ -449,8 +437,24 @@ const STATE = {
 	dirty: false,
 	gridNode: null,
 	edit: { undo: [], redo: [] },
-	editor: { board: null, game: null, promotion: null, selected: null, selectedNode: null, press: null },
+	editor: { board: null, game: null, promotion: null, selected: null, selectedNode: null, press: null, drag: null, boardSize: 0 },
 	menu: { node: null },
+	engine: {
+		worker: null,
+		ready: false,
+		running: 0,
+		waiting: true,
+		lines: [],
+		shown: null,
+		depth: 0,
+		nodeFen: null,
+		terminal: '',
+		error: '',
+		timer: 0,
+		watch: 0,
+		badFen: null,
+		frame: 0,
+	},
 	tree: {
 		data: null,
 		nodes: [],
@@ -461,8 +465,6 @@ const STATE = {
 		selected: null,
 		hover: null,
 		pathIds: new Set(),
-		infoText: '',
-		hudText: '',
 		warnings: [],
 		pieces: {},
 		ctx: null,
@@ -512,12 +514,17 @@ const $ = {
 		del: DOM.getById('btn-delete'),
 		grid: DOM.getById('btn-to-grid'),
 		save: DOM.getById('btn-save'),
+		engine: DOM.getById('btn-engine'),
 	},
 
 	// Editor (board panel)
 	editor: {
 		root: DOM.getById('editor'),
 		board: DOM.getById('editor-board'),
+		boardWrap: DOM.getById('editor-board-wrap'),
+		opening: DOM.getById('editor-opening'),
+		openingEco: DOM.getById('editor-opening-eco'),
+		openingName: DOM.getById('editor-opening-name'),
 		promotion: DOM.getById('promotion'),
 		first: DOM.getById('btn-nav-first'),
 		prev: DOM.getById('btn-nav-prev'),
@@ -530,6 +537,17 @@ const $ = {
 		root: DOM.getById('tree-menu'),
 		up: DOM.getById('menu-up'),
 		down: DOM.getById('menu-down'),
+	},
+
+	// Engine panel
+	engine: {
+		root: DOM.getById('engine'),
+		status: DOM.getById('engine-status'),
+		bar: DOM.getById('engine-bar'),
+		barWhite: DOM.getById('engine-bar-white'),
+		eval: DOM.getById('engine-eval'),
+		lines: DOM.getById('engine-lines'),
+		arrows: DOM.getById('engine-arrows'),
 	},
 
 	// Export Modal
@@ -546,7 +564,6 @@ const $ = {
 	tree: {
 		root: DOM.getById('tree'),
 		canvas: DOM.getById('tree-canvas'),
-		hud: DOM.getById('tree-hud'),
 		zoomIn: DOM.getById('btn-tree-zoom-in'),
 		zoomOut: DOM.getById('btn-tree-zoom-out'),
 		fit: DOM.getById('btn-tree-fit'),
@@ -570,6 +587,9 @@ const $ = {
 		columns: DOM.getById('board-columns'),
 		game: DOM.getById('game-select'),
 		treeLayout: DOM.getById('tree-layout'),
+		engineLines: DOM.getById('engine-lines-count'),
+		engineDepth: DOM.getById('engine-depth'),
+		engineArrows: DOM.getById('engine-arrows-toggle'),
 		darkColor: DOM.getById('dark-color-picker'),
 		highlightColor: DOM.getById('highlight-color-picker'),
 	},
@@ -615,11 +635,17 @@ const Pure = {
 	// Is tree view (with editor) currently displayed
 	isTreeMode: () => STATE.settings.view === 'tree',
 
-	// Polish plural form (1 / 2-4 / rest)
-	plural: (n, one, few, many) => {
-		if (n === 1) return one
-		const last = n % 10
-		return last >= 2 && last <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? few : many
+	// Position that can occur in a game: valid FEN and the side NOT to move is not in check
+	isLegalFen: (fen) => {
+		if (!new Chess().validate_fen(fen).valid) return false
+		const ranks = fen.trim().split(/\s+/)[0].split('/')
+		const board = ranks.join('')
+		if ((board.match(/K/g) || []).length !== 1 || (board.match(/k/g) || []).length !== 1) return false
+		if (/[Pp]/.test(ranks[0]) || /[Pp]/.test(ranks[ranks.length - 1])) return false
+		const parts = fen.trim().split(/\s+/)
+		parts[1] = parts[1] === 'w' ? 'b' : 'w'
+		parts[3] = '-'
+		return !new Chess(parts.join(' ')).in_check()
 	},
 
 	// @b Board calculations
@@ -1245,6 +1271,10 @@ const Settings = {
 			highlightColor: DOM.getValue($.settings.highlightColor),
 			orientation: STATE.settings.orientation,
 			treeLayout: STATE.settings.treeLayout,
+			engine: STATE.settings.engine,
+			engineLines: STATE.settings.engineLines,
+			engineDepth: STATE.settings.engineDepth,
+			engineArrows: STATE.settings.engineArrows,
 		}
 		Log.enter.blue(settings)
 		Storage.set(CONFIG.storage_key, settings)
@@ -1259,6 +1289,9 @@ const Settings = {
 		DOM.setValue($.settings.darkColor, STATE.settings.darkColor)
 		DOM.setValue($.settings.highlightColor, STATE.settings.highlightColor)
 		DOM.setValue($.settings.treeLayout, STATE.settings.treeLayout)
+		DOM.setValue($.settings.engineLines, String(STATE.settings.engineLines))
+		DOM.setValue($.settings.engineDepth, STATE.settings.engineDepth)
+		DOM.setValue($.settings.engineArrows, STATE.settings.engineArrows)
 		Settings.updateBoardColors()
 		Settings.updateHighlightColor()
 		Settings.updateColumnsSelect()
@@ -1375,6 +1408,7 @@ const Settings = {
 		} else {
 			Settings.updateColumnsSelect()
 		}
+		Engine.viewChanged()
 		Log.exit()
 	},
 
@@ -1543,6 +1577,88 @@ const Renderers = {
 
 //#endregion
 //========================
+//#region @r OPENINGS
+//========================
+// Nazwy debiutów rozpoznawane po pozycji (transpozycje dostają tę samą nazwę).
+// Dane: openings.js (lichess-org/chess-openings, CC0), generowane przez build-openings.js.
+
+const OpeningBook = {
+	map: new Map(),
+
+	// @b Hash of position key (cyrb53, the same as in build-openings.js)
+	//------------------------
+	hash: (str) => {
+		let h1 = 0xdeadbeef
+		let h2 = 0x41c6ce57
+		for (let i = 0, ch; i < str.length; i++) {
+			ch = str.charCodeAt(i)
+			h1 = Math.imul(h1 ^ ch, 2654435761)
+			h2 = Math.imul(h2 ^ ch, 1597334677)
+		}
+		h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+		h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+		return 4294967296 * (2097151 & h2) + (h1 >>> 0)
+	},
+
+	// @b Position key: pieces + side to move + castling (no en passant, no move counters)
+	//------------------------
+	key: (fen) => fen.split(' ').slice(0, 3).join(' '),
+
+	// @b Load data
+	//------------------------
+	init: () => {
+		Log.enter()
+		if (typeof OPENINGS_DATA === 'undefined') {
+			Log.warn('Brak pliku openings.js: nazwy debiutów są wyłączone.')
+			Log.exit()
+			return
+		}
+		OPENINGS_DATA.split(/\r?\n/).forEach((line) => {
+			const [hash, eco, name] = line.split('|')
+			if (name) OpeningBook.map.set(hash, { eco, name })
+		})
+		Log.exit()
+	},
+
+	// @b Opening of exactly this position (or null)
+	//------------------------
+	lookup: (fen) => {
+		if (OpeningBook.map.size === 0) return null
+		return OpeningBook.map.get(OpeningBook.hash(OpeningBook.key(fen)).toString(36)) || null
+	},
+
+	// @b Opening for node: its own name, else the last named position on the way from the start
+	//------------------------
+	// result: { eco, name, exact } where exact = false when the name comes from an earlier position
+	forNode: (node) => {
+		if (node.opening !== undefined) return node.opening
+		const own = OpeningBook.lookup(node.fen)
+		let result = null
+		if (own) {
+			result = { eco: own.eco, name: own.name, exact: true }
+		} else if (node.parent) {
+			const inherited = OpeningBook.forNode(node.parent)
+			if (inherited) result = { eco: inherited.eco, name: inherited.name, exact: false }
+		}
+		return (node.opening = result)
+	},
+
+	// @b Does the name change at this node (exact match different than at the parent)
+	//------------------------
+	startsOpening: (node) => {
+		const opening = OpeningBook.forNode(node)
+		if (!opening || !opening.exact) return false
+		const before = node.parent ? OpeningBook.forNode(node.parent) : null
+		return !before || before.name !== opening.name
+	},
+
+	// @b "ECO name" text
+	//------------------------
+	text: (opening) => `${opening.eco} ${opening.name}`,
+}
+
+//#endregion
+//========================
 //#region @r TREE VIEW
 //========================
 // Widok drzewa wariantów: układ, canvas, kamera (pan/zoom), zaznaczanie.
@@ -1586,9 +1702,7 @@ const TreeView = {
 		T.selected = null
 		T.hover = null
 		T.pathIds = new Set()
-		T.infoText = ''
 		T.anim = null
-		DOM.setAttr($.tree.hud, 'title', warnings.join('\n'))
 		TreeView.layout()
 		TreeView.home(false)
 		T.needsHome = !T.width
@@ -1776,16 +1890,6 @@ const TreeView = {
 	// @g Selection
 	//------------------------
 
-	// @b Text of the line leading to node (for HUD)
-	//------------------------
-	getLineText: (node) => {
-		if (!node || !node.parent) return ''
-		const text = PgnTree.getPath(node)
-			.map((n, i) => (n.color === 'w' ? `${n.moveNumber}. ${n.san}` : i === 0 ? `${n.moveNumber}... ${n.san}` : n.san))
-			.join(' ')
-		return text.length > 90 ? '…' + text.slice(-90) : text
-	},
-
 	// @b Select node (null clears selection)
 	//------------------------
 	select: (node, ensureVisible = true) => {
@@ -1793,7 +1897,6 @@ const TreeView = {
 		T.selected = node
 		T.pathIds = new Set()
 		for (let n = node; n; n = n.parent) T.pathIds.add(n.id)
-		T.infoText = node ? [node.labels[0], TreeView.getLineText(node)].filter(Boolean).join('\n') : ''
 		if (node && ensureVisible) TreeView.ensureVisible(node)
 		TreeView.requestRender()
 		Editor.sync()
@@ -1833,6 +1936,10 @@ const TreeView = {
 	//------------------------
 	keyDown: (event) => {
 		const T = STATE.tree
+		if (STATE.editor.drag) {
+			if (event.key === 'Escape') Editor.endDrag(null, true)
+			return
+		}
 		if (STATE.editor.promotion) {
 			if (event.key === 'Escape') Editor.cancelPromotion()
 			return
@@ -1945,7 +2052,6 @@ const TreeView = {
 		}
 		TreeView.drawEdges(ctx, view, colors)
 		TreeView.drawNodes(ctx, view, colors)
-		TreeView.updateHud()
 	},
 
 	// @b Draw edges (visible only)
@@ -2078,8 +2184,10 @@ const TreeView = {
 	//------------------------
 	getCaption: (ctx, node) => {
 		if (node.caption !== undefined) return node.caption
-		if (node.labels.length === 0) return (node.caption = '')
-		let text = node.labels[0] + (node.labels.length > 1 ? ` (+${node.labels.length - 1})` : '')
+		let text = ''
+		if (node.labels.length > 0) text = node.labels[0] + (node.labels.length > 1 ? ` (+${node.labels.length - 1})` : '')
+		else if (OpeningBook.startsOpening(node)) text = OpeningBook.text(OpeningBook.forNode(node))
+		if (!text) return (node.caption = '')
 		ctx.font = '400 14px Play, Verdana, sans-serif'
 		if (ctx.measureText(text).width > CONFIG.treeNodeSize) {
 			while (text.length > 1 && ctx.measureText(text + '…').width > CONFIG.treeNodeSize) text = text.slice(0, -1)
@@ -2154,24 +2262,6 @@ const TreeView = {
 		}
 	},
 
-	// @b Update HUD (selected line + stats)
-	//------------------------
-	updateHud: () => {
-		const T = STATE.tree
-		const moves = T.nodes.length - 1
-		const games = T.data.root.count
-		const parts = [`${moves} ${Pure.plural(moves, 'ruch', 'ruchy', 'ruchów')}`]
-		if (games > 0) parts.push(`${games} ${Pure.plural(games, 'partia', 'partie', 'partii')}`)
-		parts.push(`${Math.round(T.camera.scale * 100)}%`)
-		if (T.warnings.length) parts.push(`⚠ ${T.warnings.length}`)
-		if (STATE.dirty) parts.push('edytowano')
-		const text = [T.infoText, parts.join(' · ')].filter(Boolean).join('\n')
-		if (text !== T.hudText) {
-			T.hudText = text
-			DOM.setText($.tree.hud, text)
-		}
-	},
-
 	// @b Export current view as PNG
 	//------------------------
 	exportPng: () => {
@@ -2182,7 +2272,7 @@ const TreeView = {
 		$.tree.canvas.toBlob((blob) => {
 			if (!blob) return
 			const url = URL.createObjectURL(blob)
-			const link = DOM.create({ type: 'a', href: url, download: 'PGNgrid-drzewo.png' })
+			const link = DOM.create({ type: 'a', href: url, download: 'PGNtree-drzewo.png' })
 			link.click()
 			setTimeout(() => URL.revokeObjectURL(url), 1000)
 		})
@@ -2327,17 +2417,19 @@ const Editor = {
 		Log.enter()
 		STATE.editor.board = new Chessboard('editor-board', {
 			position: PgnTree.START_FEN,
-			draggable: true,
-			dropOffBoard: 'snapback',
+			// dragging is done by Editor.startDrag (chessboard.js hides the piece and animates it back on a plain click)
+			draggable: false,
 			pieceTheme: CONFIG.pieceThemePath,
 			orientation: STATE.settings.orientation,
 			showNotation: true,
-			onDragStart: Editor.onDragStart,
-			onDrop: Editor.onDrop,
-			onSnapEnd: Editor.onSnapEnd,
 		})
-		if (window.ResizeObserver) new ResizeObserver(() => Editor.resize()).observe($.editor.root)
-		Editor.sync()
+		if (window.ResizeObserver) {
+			new ResizeObserver(() => Editor.resize()).observe($.editor.root)
+			const refit = new ResizeObserver(() => Editor.refit())
+			refit.observe($.engine.root)
+			refit.observe($.editor.opening)
+		}
+		Editor.resize()
 		Log.exit()
 	},
 
@@ -2345,8 +2437,45 @@ const Editor = {
 	//------------------------
 	resize: () => {
 		if (!STATE.editor.board) return
+		Editor.fitBoard()
 		STATE.editor.board.resize()
 		Editor.sync()
+	},
+
+	// @b Panel content changed height (engine lines, opening name): refit board if needed
+	//------------------------
+	refit: () => {
+		if (!STATE.editor.board || !Editor.fitBoard()) return
+		STATE.editor.board.resize()
+		Editor.sync()
+	},
+
+	// @b Size the board so that board + everything below it fits the panel height
+	//------------------------
+	// The board is a square: its size is the smaller of the panel width and the height left
+	// after navigation, opening name and engine panel. Returns true when the size changed.
+	fitBoard: () => {
+		const E = STATE.editor
+		const root = $.editor.root
+		if (!root.clientHeight || !root.clientWidth) return false
+		const css = getComputedStyle(root)
+		const px = (value) => parseFloat(value) || 0
+		const padX = px(css.paddingLeft) + px(css.paddingRight)
+		const padY = px(css.paddingTop) + px(css.paddingBottom)
+		const gap = px(css.rowGap)
+		let others = 0
+		let blocks = 0
+		for (const child of root.children) {
+			if (child === $.editor.boardWrap || child === $.editor.promotion || child.offsetHeight === 0) continue
+			others += child.offsetHeight
+			blocks++
+		}
+		const room = root.clientHeight - padY - others - gap * blocks
+		const size = Math.max(CONFIG.editorMinBoard, Math.floor(Math.min(root.clientWidth - padX, room)))
+		if (size === E.boardSize) return false
+		E.boardSize = size
+		DOM.setStyle($.editor.boardWrap, 'width', `${size}px`)
+		return true
 	},
 
 	// @b Flip board to current orientation
@@ -2366,6 +2495,8 @@ const Editor = {
 		if (!E.board || !T.data) return
 		const node = T.selected || T.data.root
 		E.board.position(node.fen, false)
+		Editor.updateOpening(node)
+		Engine.onPosition(node)
 		DOM.getAll('#editor-board .square-55d63').forEach((square) => DOM.setStyle(square, 'backgroundColor', ''))
 		if (node.from && node.to) {
 			Effects.applyHighlight(
@@ -2380,6 +2511,27 @@ const Editor = {
 			E.selected = null
 			Editor.hideMoves()
 		}
+		Engine.drawArrows()
+	},
+
+	// @b Opening name under the board
+	//------------------------
+	updateOpening: (node) => {
+		const opening = node.ply === 0 ? null : OpeningBook.forNode(node)
+		const root = $.editor.opening
+		DOM.setText($.editor.openingEco, opening ? opening.eco : '')
+		DOM.setText($.editor.openingName, node.ply === 0 ? 'Pozycja początkowa' : opening ? opening.name : 'Poza książką debiutów')
+		DOM.setAttr(
+			root,
+			'title',
+			opening && !opening.exact
+				? 'Nazwa z wcześniejszej pozycji tej linii (obecna nie ma osobnej nazwy). Źródło: lichess-org/chess-openings (CC0).'
+				: 'Źródło nazw: lichess-org/chess-openings (CC0).',
+		)
+		if (opening && !opening.exact) DOM.addClass(root, 'editor__opening--inherited')
+		else DOM.removeClass(root, 'editor__opening--inherited')
+		if (!opening) DOM.addClass(root, 'editor__opening--none')
+		else DOM.removeClass(root, 'editor__opening--none')
 	},
 
 	// @b Square element by name
@@ -2423,6 +2575,7 @@ const Editor = {
 			DOM.removeClass(square, 'editor-board__selected')
 			DOM.removeClass(square, 'editor-board__legal')
 			DOM.removeClass(square, 'editor-board__legal--capture')
+			DOM.removeClass(square, 'editor-board__over')
 		})
 	},
 
@@ -2484,9 +2637,56 @@ const Editor = {
 		Editor.playMove(moves[0].san)
 	},
 
-	// @b After snap animation make board match the tree (castling, en passant)
+	// @b Own dragging: begins only after the pointer moved, so a plain click never touches the piece
 	//------------------------
-	onSnapEnd: () => Editor.sync(),
+	startDrag: (press, event) => {
+		const E = STATE.editor
+		const square = Editor.square(press.square)
+		const img = square && square.querySelector('img')
+		const piece = img && img.getAttribute('data-piece')
+		if (!piece || Editor.onDragStart(press.square, piece) === false) return false
+		Editor.select(press.square)
+		const rect = img.getBoundingClientRect()
+		const ghost = img.cloneNode(true)
+		ghost.removeAttribute('style')
+		ghost.className = 'editor-board__ghost'
+		DOM.setStyle(ghost, 'width', `${rect.width}px`)
+		DOM.setStyle(ghost, 'height', `${rect.height}px`)
+		document.body.appendChild(ghost)
+		DOM.setStyle(img, 'visibility', 'hidden')
+		E.drag = { source: press.square, piece, img, ghost, size: rect.width, over: null }
+		Editor.moveGhost(event)
+		return true
+	},
+
+	// @b Dragged piece follows the pointer; square under it gets the accent frame
+	//------------------------
+	moveGhost: (event) => {
+		const drag = STATE.editor.drag
+		if (!drag) return
+		DOM.setStyle(drag.ghost, 'left', `${event.clientX - drag.size / 2}px`)
+		DOM.setStyle(drag.ghost, 'top', `${event.clientY - drag.size / 2}px`)
+		const name = Editor.squareAtPoint(event.clientX, event.clientY)
+		if (name === drag.over) return
+		DOM.removeClass(drag.over && Editor.square(drag.over), 'editor-board__over')
+		DOM.addClass(name && Editor.square(name), 'editor-board__over')
+		drag.over = name
+	},
+
+	// @b Drop (legal move goes to the tree) or cancel; the board always ends in sync with the tree
+	//------------------------
+	endDrag: (event, cancel = false) => {
+		const E = STATE.editor
+		const drag = E.drag
+		if (!drag) return
+		E.drag = null
+		drag.ghost.remove()
+		DOM.setStyle(drag.img, 'visibility', '')
+		DOM.removeClass(drag.over && Editor.square(drag.over), 'editor-board__over')
+		const target = cancel ? null : Editor.squareAtPoint(event.clientX, event.clientY)
+		if (target && target !== drag.source) Editor.onDrop(drag.source, target, drag.piece)
+		Editor.sync()
+	},
 
 	// @b Add move under selected node (or reuse existing one) and select it
 	//------------------------
@@ -2570,6 +2770,429 @@ const TreeMenu = {
 
 //#endregion
 //========================
+//#region @r ENGINE
+//========================
+// Silnik szachowy (Stockfish, WASM w Web Workerze): ocena pozycji i najlepsze ruchy (MultiPV).
+// Komunikacja przez protokół UCI. Wyniki dotyczą zawsze pozycji zaznaczonego węzła.
+
+const Engine = {
+	// @b Init (called once at startup)
+	//------------------------
+	init: () => {
+		Log.enter()
+		if (STATE.settings.engine) Engine.start()
+		Engine.render()
+		Log.exit()
+	},
+
+	// @b Node whose position is analysed
+	//------------------------
+	currentNode: () => STATE.tree.selected || (STATE.tree.data && STATE.tree.data.root),
+
+	// @b Turn engine on / off
+	//------------------------
+	setEnabled: (on) => {
+		Log.enter(on)
+		STATE.settings.engine = on
+		if (on) Engine.start()
+		else Engine.stop()
+		Engine.render()
+		Log.exit()
+	},
+
+	// @b Start worker
+	//------------------------
+	start: () => {
+		const E = STATE.engine
+		if (E.worker) return
+		E.error = ''
+		if (typeof Worker === 'undefined' || location.protocol === 'file:') {
+			E.error = 'Silnik wymaga uruchomienia aplikacji przez serwer http(s), a nie z pliku.'
+			return
+		}
+		try {
+			E.worker = new Worker(CONFIG.enginePath)
+		} catch (error) {
+			E.worker = null
+			E.error = 'Nie udało się uruchomić silnika.'
+			Log.red('Silnik:', error)
+			return
+		}
+		E.ready = false
+		E.running = 0
+		E.waiting = true
+		E.nodeFen = null
+		E.worker.onmessage = (event) => {
+			if (typeof event.data === 'string') Engine.onLine(event.data)
+		}
+		E.worker.onerror = (event) => {
+			E.error = `Błąd silnika (brak plików w ${CONFIG.enginePath.replace(/[^/]*$/, '')}?)`
+			Log.red('Silnik:', event && event.message)
+			Engine.render()
+		}
+		Engine.send('uci')
+	},
+
+	// @b Stop and release worker
+	//------------------------
+	stop: () => {
+		const E = STATE.engine
+		clearTimeout(E.timer)
+		clearTimeout(E.watch)
+		if (E.worker) {
+			E.worker.onmessage = null
+			E.worker.onerror = null
+			E.worker.terminate()
+		}
+		Object.assign(E, { worker: null, ready: false, running: 0, waiting: true, lines: [], shown: null, depth: 0, nodeFen: null, terminal: '', error: '' })
+	},
+
+	// @b Restart worker (engine stopped answering)
+	//------------------------
+	restartWorker: () => {
+		Log.warn('Silnik nie odpowiada: restart.')
+		Engine.stop()
+		if (STATE.settings.engine) Engine.start()
+		Engine.render()
+	},
+
+	// @b Watchdog: no output at all (or an old search that cannot be stopped) means the engine hangs
+	//------------------------
+	checkStuck: () => {
+		const E = STATE.engine
+		if (!E.worker || !STATE.settings.engine || E.terminal || E.waiting) return
+		if (E.depth === 0 || E.running > 1) {
+			// only a silent current search blames the position; an unstoppable old one does not
+			if (E.depth === 0 && E.running <= 1) E.badFen = E.nodeFen
+			Engine.restartWorker()
+		}
+	},
+
+	send: (command) => {
+		if (STATE.engine.worker) STATE.engine.worker.postMessage(command)
+	},
+
+	// @b Line from engine
+	//------------------------
+	onLine: (line) => {
+		const E = STATE.engine
+		if (line === 'uciok') {
+			Engine.send(`setoption name MultiPV value ${STATE.settings.engineLines}`)
+			Engine.send(`setoption name Hash value ${CONFIG.engineHashMb}`)
+			Engine.send('isready')
+		} else if (line === 'readyok') {
+			E.ready = true
+			Engine.analyze()
+		} else if (line.startsWith('info ')) {
+			// lines of an interrupted search are ignored until its bestmove arrives
+			if (!E.waiting && E.running <= 1) Engine.onInfo(line)
+		} else if (line.startsWith('bestmove')) {
+			E.running = Math.max(0, E.running - 1)
+			Engine.requestRender()
+		}
+	},
+
+	// @b Apply change of number of lines (MultiPV): restart analysis
+	//------------------------
+	configure: () => {
+		const E = STATE.engine
+		if (!E.worker || !E.ready) return
+		E.ready = false
+		E.waiting = true
+		if (E.running > 0) Engine.send('stop')
+		Engine.send(`setoption name MultiPV value ${STATE.settings.engineLines}`)
+		Engine.send('isready')
+	},
+
+	// @b Selected position changed (debounced, so that arrow keys do not flood the engine)
+	//------------------------
+	onPosition: (node) => {
+		const E = STATE.engine
+		if (!STATE.settings.engine || !node || E.nodeFen === node.fen) return
+		E.nodeFen = node.fen
+		E.lines = []
+		E.depth = 0
+		E.terminal = ''
+		E.waiting = true
+		clearTimeout(E.watch)
+		clearTimeout(E.timer)
+		E.timer = setTimeout(Engine.analyze, 120)
+		Engine.requestRender()
+	},
+
+	// @b Tree / grid view changed: no analysis while the grid is shown
+	//------------------------
+	viewChanged: () => {
+		const E = STATE.engine
+		if (!E.worker) return
+		if (Pure.isTreeMode()) {
+			E.nodeFen = null
+			Engine.analyze()
+		} else {
+			clearTimeout(E.timer)
+			clearTimeout(E.watch)
+			E.waiting = true
+			if (E.running > 0) Engine.send('stop')
+		}
+	},
+
+	// @b Restart analysis of current position (e.g. after depth change)
+	//------------------------
+	restart: () => {
+		STATE.engine.nodeFen = null
+		Engine.analyze()
+	},
+
+	// @b Analyse position of selected node
+	//------------------------
+	analyze: () => {
+		const E = STATE.engine
+		if (!STATE.settings.engine || !E.worker || !E.ready || !Pure.isTreeMode()) return
+		const node = Engine.currentNode()
+		if (!node) return
+		clearTimeout(E.timer)
+		E.nodeFen = node.fen
+		E.lines = []
+		E.depth = 0
+		const game = new Chess(node.fen)
+		clearTimeout(E.watch)
+		if (!Pure.isLegalFen(node.fen)) E.terminal = 'illegal'
+		else if (node.fen === E.badFen) E.terminal = 'stuck'
+		else if (game.moves().length === 0) E.terminal = game.in_checkmate() ? 'mate' : 'stalemate'
+		else if (game.insufficient_material()) E.terminal = 'draw'
+		else E.terminal = ''
+		if (E.running > 0) Engine.send('stop')
+		if (E.terminal) {
+			E.waiting = true
+		} else {
+			E.waiting = false
+			Engine.send(`position fen ${node.fen}`)
+			// a damaged saved setting must never reach the engine as an invalid command
+			const depth = String(STATE.settings.engineDepth)
+			Engine.send(depth === 'inf' ? 'go infinite' : `go depth ${/^\d{1,2}$/.test(depth) && Number(depth) > 0 ? depth : 20}`)
+			E.running++
+			E.watch = setTimeout(Engine.checkStuck, CONFIG.engineWatchMs)
+		}
+		Engine.requestRender()
+	},
+
+	// @b Parse "info ... score ... pv ..." (null for other lines and for bound estimates)
+	//------------------------
+	parseInfo: (line) => {
+		if (line.includes('lowerbound') || line.includes('upperbound')) return null
+		const t = line.split(' ')
+		const at = (name) => t.indexOf(name)
+		const score = at('score')
+		const pv = at('pv')
+		if (score < 0 || pv < 0 || at('depth') < 0) return null
+		return {
+			depth: Number(t[at('depth') + 1]),
+			multipv: at('multipv') >= 0 ? Number(t[at('multipv') + 1]) : 1,
+			kind: t[score + 1],
+			value: Number(t[score + 2]),
+			pv: t.slice(pv + 1),
+		}
+	},
+
+	// @b Moves of a variation with SAN (stops at the first illegal move)
+	//------------------------
+	pvMoves: (fen, pv, max = 10) => {
+		const game = new Chess(fen)
+		const moves = []
+		for (const uci of pv.slice(0, max)) {
+			const move = game.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] })
+			if (!move) break
+			moves.push({ san: move.san, color: move.color })
+		}
+		return moves
+	},
+
+	// @b Store line (score converted to White's point of view)
+	//------------------------
+	onInfo: (line) => {
+		const E = STATE.engine
+		const info = Engine.parseInfo(line)
+		if (!info || !E.nodeFen) return
+		const moves = Engine.pvMoves(E.nodeFen, info.pv)
+		if (moves.length === 0) return
+		const sign = E.nodeFen.split(' ')[1] === 'w' ? 1 : -1
+		E.lines[info.multipv - 1] = { ...info, white: info.value * sign, uci: info.pv[0], moves }
+		E.depth = Math.max(E.depth, info.depth)
+		Engine.requestRender()
+	},
+
+	// @b Score text: +0.34, -1.20, M3, -M3
+	//------------------------
+	formatScore: (line) => {
+		if (line.kind === 'mate') return line.white > 0 ? `M${line.white}` : `-M${-line.white}`
+		const pawns = line.white / 100
+		return (pawns > 0 ? '+' : '') + pawns.toFixed(2)
+	},
+
+	// @b Share of the bar taken by White (0..1)
+	//------------------------
+	barFraction: (line) => {
+		if (line.kind === 'mate') return line.white > 0 ? 1 : 0
+		return 1 / (1 + Math.exp(-line.white / 400))
+	},
+
+	// @b Move numbers for a variation: [{ prefix, san }]
+	//------------------------
+	pvTokens: (fen, moves) => {
+		let number = parseInt(fen.split(' ')[5], 10) || 1
+		return moves.map((move, index) => {
+			const prefix = move.color === 'w' ? `${number}.` : index === 0 ? `${number}...` : ''
+			if (move.color === 'b') number++
+			return { prefix, san: move.san }
+		})
+	},
+
+	// @b Redraw panel at most once per frame
+	//------------------------
+	requestRender: () => {
+		const E = STATE.engine
+		if (E.frame) return
+		E.frame = requestAnimationFrame(() => {
+			E.frame = 0
+			Engine.render()
+		})
+	},
+
+	// @b Panel: status, evaluation bar, candidate lines, arrows
+	//------------------------
+	render: () => {
+		const E = STATE.engine
+		const on = STATE.settings.engine
+		if (on) DOM.addClass($.workspace.engine, 'workspace__btn--on')
+		else DOM.removeClass($.workspace.engine, 'workspace__btn--on')
+		if (!on) {
+			DOM.hide($.engine.root)
+			Engine.drawArrows()
+			return
+		}
+		DOM.show($.engine.root, 'block')
+
+		const lines = E.lines.filter(Boolean)
+		let status = 'Analizuję…'
+		let shown = null
+		if (E.error) status = E.error
+		else if (!E.ready) status = 'Ładowanie silnika…'
+		else if (E.terminal === 'illegal') status = 'Niedozwolona pozycja: silnik jej nie analizuje'
+		else if (E.terminal === 'stuck') status = 'Silnik nie odpowiada dla tej pozycji'
+		else if (E.terminal) status = 'Pozycja końcowa'
+		else if (E.depth > 0) status = `Stockfish 19 Lite · głębokość ${E.depth}${E.running > 0 ? '…' : ''}`
+
+		if (E.terminal === 'illegal' || E.terminal === 'stuck') {
+			shown = { text: '—', fraction: 0.5 }
+		} else if (E.terminal && E.nodeFen) {
+			const loser = E.nodeFen.split(' ')[1]
+			shown = {
+				text: E.terminal === 'mate' ? (loser === 'w' ? '0-1' : '1-0') : '½-½',
+				fraction: E.terminal === 'mate' ? (loser === 'w' ? 0 : 1) : 0.5,
+			}
+		} else if (lines[0] && (E.depth >= CONFIG.engineBarMinDepth || E.running === 0)) {
+			// very shallow searches swing wildly, so the bar waits for a reasonably deep line
+			shown = { text: Engine.formatScore(lines[0]), fraction: Engine.barFraction(lines[0]) }
+		}
+		// new position not evaluated yet: keep the last value (dimmed) instead of jumping to the middle
+		const stale = !shown && E.shown !== null
+		if (shown) E.shown = shown
+		else shown = E.shown || { text: '…', fraction: 0.5 }
+		if (stale) DOM.addClass($.engine.bar, 'engine__bar--stale')
+		else DOM.removeClass($.engine.bar, 'engine__bar--stale')
+
+		DOM.setText($.engine.status, status)
+		DOM.setAttr($.engine.status, 'title', status)
+		DOM.setText($.engine.eval, shown.text)
+		DOM.setStyle($.engine.barWhite, 'width', `${(shown.fraction * 100).toFixed(1)}%`)
+		const whiteBetter = shown.fraction >= 0.5
+		DOM.addClass($.engine.eval, whiteBetter ? 'engine__eval--white' : 'engine__eval--black')
+		DOM.removeClass($.engine.eval, whiteBetter ? 'engine__eval--black' : 'engine__eval--white')
+
+		DOM.clear($.engine.lines)
+		const analysing = E.ready && !E.error && !E.terminal
+		for (let index = 0; index < STATE.settings.engineLines; index++) {
+			const line = E.terminal ? null : E.lines[index]
+			if (!line) {
+				DOM.create({
+					type: 'div',
+					class: analysing ? 'engine__line engine__line--empty' : 'engine__line engine__line--empty engine__line--hidden',
+					parent: $.engine.lines,
+					children: analysing ? '…' : '',
+				})
+				continue
+			}
+			const row = DOM.create({ type: 'button', class: 'engine__line', parent: $.engine.lines })
+			DOM.setAttr(row, 'data-rank', String(index + 1))
+			DOM.setAttr(row, 'data-san', line.moves[0].san)
+			DOM.setAttr(row, 'title', 'Zagraj ten ruch (dodaje go do drzewa)')
+			DOM.create({ type: 'span', class: 'engine__score', parent: row, children: Engine.formatScore(line) })
+			const text = DOM.create({ type: 'span', class: 'engine__pv', parent: row })
+			Engine.pvTokens(E.nodeFen, line.moves.slice(0, 8)).forEach((token, i) => {
+				if (token.prefix) DOM.create({ type: 'span', class: 'engine__num', parent: text, children: token.prefix + ' ' })
+				DOM.create({
+					type: 'span',
+					class: i === 0 ? 'engine__san engine__san--first' : 'engine__san',
+					parent: text,
+					children: token.san + ' ',
+				})
+			})
+		}
+		Engine.drawArrows()
+	},
+
+	// @b Arrows of the best moves over the editor board (SVG, positions from real squares)
+	//------------------------
+	ARROW_COLORS: ['#22cc88', '#3399dd', '#e0a030', '#aa77dd'],
+	drawArrows: () => {
+		const svg = $.engine.arrows
+		if (!svg) return
+		while (svg.firstChild) svg.removeChild(svg.firstChild)
+		const E = STATE.engine
+		if (!STATE.settings.engine || STATE.settings.engineArrows !== 'on' || E.terminal || !E.nodeFen) return
+		const lines = E.lines.filter(Boolean)
+		if (lines.length === 0) return
+		const wrap = svg.parentElement.getBoundingClientRect()
+		if (!wrap.width) return
+		svg.setAttribute('viewBox', `0 0 ${wrap.width} ${wrap.height}`)
+		const center = (name) => {
+			const square = Editor.square(name)
+			if (!square) return null
+			const r = square.getBoundingClientRect()
+			return { x: r.left - wrap.left + r.width / 2, y: r.top - wrap.top + r.height / 2, size: r.width }
+		}
+		// weaker moves first, so that the best one is on top
+		for (let i = lines.length - 1; i >= 0; i--) {
+			const from = center(lines[i].uci.slice(0, 2))
+			const to = center(lines[i].uci.slice(2, 4))
+			if (!from || !to) continue
+			const dx = to.x - from.x
+			const dy = to.y - from.y
+			const len = Math.hypot(dx, dy)
+			if (!len) continue
+			const s = from.size
+			const ux = dx / len
+			const uy = dy / len
+			const nx = -uy
+			const ny = ux
+			const start = { x: from.x + ux * s * 0.25, y: from.y + uy * s * 0.25 }
+			const tip = { x: to.x - ux * s * 0.12, y: to.y - uy * s * 0.12 }
+			const base = { x: tip.x - ux * s * 0.45, y: tip.y - uy * s * 0.45 }
+			const sw = s * 0.09
+			const hw = s * 0.24
+			const pt = (p, k) => `${(p.x + nx * k).toFixed(1)},${(p.y + ny * k).toFixed(1)}`
+			const polygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon')
+			polygon.setAttribute('points', [pt(start, sw), pt(base, sw), pt(base, hw), pt(tip, 0), pt(base, -hw), pt(base, -sw), pt(start, -sw)].join(' '))
+			polygon.setAttribute('fill', Engine.ARROW_COLORS[i] || Engine.ARROW_COLORS[3])
+			polygon.setAttribute('fill-opacity', String(i === 0 ? 0.85 : 0.65))
+			polygon.setAttribute('data-rank', String(i + 1))
+			svg.appendChild(polygon)
+		}
+	},
+}
+
+//#endregion
+//========================
 //#region @r LOGIC
 //========================
 
@@ -2640,7 +3263,7 @@ const Logic = {
 		if (opened) {
 			STATE.source = value
 			STATE.gridNode = null
-			DOM.setTitle('PGNgrid - ' + STATE.treeName)
+			DOM.setTitle('PGNtree - ' + STATE.treeName)
 			Logic.renderGrid()
 		}
 		Log.exit()
@@ -2658,7 +3281,7 @@ const Logic = {
 		STATE.treeName = 'Nowe drzewo'
 		Settings.updateGameSelect()
 		TreeView.setTree(PgnTree.createTree(fen), [])
-		DOM.setTitle('PGNgrid')
+		DOM.setTitle('PGNtree')
 		Logic.renderGrid()
 		Log.exit()
 	},
@@ -2965,6 +3588,31 @@ const Handlers = {
 			Settings.applyView()
 			Logic.renderGrid()
 			Log.exit()
+			Log.end()
+		},
+
+		// @b Handle engine settings change
+		//------------------------
+		engineLinesChange: () => {
+			Log.start()
+			STATE.settings.engineLines = Number(DOM.getValue($.settings.engineLines))
+			Settings.save()
+			Engine.configure()
+			Engine.requestRender()
+			Log.end()
+		},
+		engineDepthChange: () => {
+			Log.start()
+			STATE.settings.engineDepth = DOM.getValue($.settings.engineDepth)
+			Settings.save()
+			Engine.restart()
+			Log.end()
+		},
+		engineArrowsChange: () => {
+			Log.start()
+			STATE.settings.engineArrows = DOM.getValue($.settings.engineArrows)
+			Settings.save()
+			Engine.drawArrows()
 			Log.end()
 		},
 
@@ -3318,6 +3966,26 @@ const Handlers = {
 		home: () => TreeView.home(),
 	},
 
+	// @g Engine handlers
+	//------------------------
+	engine: {
+		// @b Engine on / off button
+		//------------------------
+		toggle: () => {
+			Log.start()
+			Engine.setEnabled(!STATE.settings.engine)
+			Settings.save()
+			Log.end()
+		},
+
+		// @b Click on a candidate line plays its first move
+		//------------------------
+		lineClick: (event) => {
+			const row = event.target.closest('.engine__line')
+			if (row && row.dataset.san) Editor.playMove(row.dataset.san)
+		},
+	},
+
 	// @g Editor handlers
 	//------------------------
 	editor: {
@@ -3335,7 +4003,7 @@ const Handlers = {
 				return
 			}
 			const fen = answer.trim()
-			if (fen && !new Chess().validate_fen(fen).valid) Effects.showError('Nieprawidłowy zapis FEN.')
+			if (fen && !Pure.isLegalFen(fen)) Effects.showError('Nieprawidłowy lub niemożliwy zapis FEN (np. król strony, która nie ma ruchu, jest w szachu).')
 			else Logic.newTree(fen || PgnTree.START_FEN)
 			Log.end()
 		},
@@ -3375,18 +4043,49 @@ const Handlers = {
 			STATE.editor.press = {
 				x: event.clientX,
 				y: event.clientY,
+				id: event.pointerId,
+				dragging: false,
 				square: Editor.squareAtPoint(event.clientX, event.clientY),
 			}
+			// keep receiving events when the pointer leaves the board
+			if ($.editor.board.setPointerCapture) {
+				try {
+					$.editor.board.setPointerCapture(event.pointerId)
+				} catch (error) {
+					// pointer already gone
+				}
+			}
+		},
+		boardPointerMove: (event) => {
+			const press = STATE.editor.press
+			if (!press || press.id !== event.pointerId) return
+			if (!press.dragging) {
+				if (!press.square || Math.hypot(event.clientX - press.x, event.clientY - press.y) <= 6) return
+				// not a piece of the side to move (or an empty square): nothing to drag
+				if (!Editor.startDrag(press, event)) {
+					STATE.editor.press = null
+					return
+				}
+				press.dragging = true
+			}
+			Editor.moveGhost(event)
 		},
 		boardPointerUp: (event) => {
 			const press = STATE.editor.press
 			STATE.editor.press = null
-			if (!press || !press.square) return
+			if (!press) return
+			if (press.dragging) {
+				Editor.endDrag(event)
+				return
+			}
+			if (!press.square) return
 			if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return
 			if (Editor.squareAtPoint(event.clientX, event.clientY) === press.square) Editor.clickSquare(press.square)
 		},
-		boardPointerCancel: () => {
+		boardPointerCancel: (event) => {
+			const press = STATE.editor.press
 			STATE.editor.press = null
+			if (press && press.dragging) Editor.endDrag(event, true)
 		},
 
 		// @b Context menu: click on item / outside
@@ -3464,6 +4163,11 @@ const Listeners = {
 		DOM.on($.workspace.del, 'click', Handlers.editor.deleteBranch)
 		DOM.on($.workspace.grid, 'click', Handlers.tree.toGrid)
 		DOM.on($.workspace.save, 'click', Handlers.modals.openExportClick)
+		DOM.on($.workspace.engine, 'click', Handlers.engine.toggle)
+		DOM.on($.engine.lines, 'click', Handlers.engine.lineClick)
+		DOM.on($.settings.engineLines, 'change', Handlers.settings.engineLinesChange)
+		DOM.on($.settings.engineDepth, 'change', Handlers.settings.engineDepthChange)
+		DOM.on($.settings.engineArrows, 'change', Handlers.settings.engineArrowsChange)
 		DOM.on($.workspace.tabBoard, 'click', Handlers.editor.tabBoard)
 		DOM.on($.workspace.tabTree, 'click', Handlers.editor.tabTree)
 		DOM.on($.editor.first, 'click', Handlers.editor.first)
@@ -3484,7 +4188,9 @@ const Listeners = {
 		DOM.on($.menu.root, 'click', Handlers.editor.menuClick)
 		DOM.on(document, 'pointerdown', Handlers.editor.documentPointerDown)
 		DOM.on($.editor.board, 'pointerdown', Handlers.editor.boardPointerDown)
+		DOM.on($.editor.board, 'pointermove', Handlers.editor.boardPointerMove)
 		DOM.on($.editor.board, 'pointerup', Handlers.editor.boardPointerUp)
+		DOM.on($.editor.board, 'dragstart', (event) => event.preventDefault())
 		DOM.on($.editor.board, 'pointercancel', Handlers.editor.boardPointerCancel)
 		DOM.on($.tree.zoomIn, 'click', Handlers.tree.zoomIn)
 		DOM.on($.tree.zoomOut, 'click', Handlers.tree.zoomOut)
@@ -3510,11 +4216,13 @@ const App = {
 		Log.start('App init')
 		Log.enter()
 		Settings.load()
+		OpeningBook.init()
 		TreeView.init()
 		DOM.show($.header.right, 'flex')
 		Settings.applyToUI()
 		Editor.init()
 		Logic.newTree()
+		Engine.init()
 		Listeners.setup()
 		window.onbeforeunload = (event) => {
 			if (!STATE.dirty) return undefined

@@ -1,4 +1,4 @@
-/* @p PGNgrid */
+/* @p PGNtree */
 /*========================*/
 /*#region @r ROOT */
 /*========================*/
@@ -401,6 +401,19 @@ body.tree-mode {
 	opacity: 0.4;
 	cursor: default;
 }
+/* Tree view controls (zoom, fit, start): right end of the bar, above the tree */
+.workspace__group {
+	display: flex;
+	flex: 0 0 auto;
+	gap: 6px;
+	margin-left: auto;
+}
+.workspace__btn--icon {
+	width: 36px;
+	padding: 7px 0;
+	font-size: 1.1em;
+	line-height: 1;
+}
 /* Tabs are used on narrow screens only */
 .workspace__btn--tab {
 	display: none;
@@ -418,8 +431,12 @@ body.tree-mode {
 	flex: 0 0 auto;
 	flex-direction: column;
 	gap: 10px;
-	width: clamp(260px, 40vw, calc(100vh - var(--header-height, 60px) - 130px));
+	width: clamp(300px, calc(100vh - var(--header-height, 60px) - 300px), 44vw);
 	padding: 10px;
+	overflow-y: auto;
+}
+.editor > * {
+	flex-shrink: 0;
 }
 .editor__board {
 	width: 100%;
@@ -443,6 +460,190 @@ body.tree-mode {
 .editor__nav-btn:hover {
 	background-color: var(--gray3);
 	border-color: #666;
+	color: var(--white);
+}
+/* Board with engine arrows on top */
+.editor__board-wrap {
+	position: relative;
+	flex-shrink: 0;
+	width: 100%;
+	margin: 0 auto;
+}
+.engine__arrows {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+}
+/* Opening name under the board */
+/* fixed height of two lines, so that a longer or shorter name does not move the board */
+.editor__opening {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: calc(2 * 1.4em + 16px);
+	padding: 8px 10px;
+	background-color: rgba(0, 0, 0, 0.35);
+	border-radius: 5px;
+	box-sizing: border-box;
+	color: var(--grayC);
+	font-size: 0.95em;
+	line-height: 1.4;
+	text-align: center;
+	overflow: hidden;
+}
+.editor__opening-name {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+}
+.editor__opening-eco {
+	flex: 0 0 auto;
+	margin-right: 8px;
+	padding: 1px 6px;
+	background-color: var(--gray3);
+	border-radius: 3px;
+	color: var(--white);
+	font-weight: 700;
+}
+.editor__opening-eco:empty {
+	display: none;
+}
+.editor__opening--inherited .editor__opening-name {
+	color: var(--grayA);
+}
+.editor__opening--none {
+	color: var(--grayA);
+}
+/* @b Engine panel (evaluation bar and candidate lines)
+/*------------------------*/
+.engine {
+	display: none;
+	flex-shrink: 0;
+}
+.engine__status {
+	height: 1.3em;
+	margin-bottom: 4px;
+	color: var(--grayA);
+	font-size: 0.8em;
+	line-height: 1.3;
+	text-align: left;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.engine__bar {
+	position: relative;
+	height: 24px;
+	margin-bottom: 6px;
+	background-color: #333;
+	border-radius: 4px;
+	overflow: hidden;
+}
+.engine__bar {
+	transition: opacity 0.2s ease;
+}
+/* value of the previous position, shown until the new one is reliable */
+.engine__bar--stale {
+	opacity: 0.6;
+}
+.engine__bar-white {
+	width: 50%;
+	height: 100%;
+	background-color: #e8e8e8;
+	transition: width 0.3s ease;
+}
+.engine__eval {
+	position: absolute;
+	top: 50%;
+	transform: translateY(-50%);
+	font-size: 0.85em;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+}
+.engine__eval--white {
+	left: 8px;
+	color: #111;
+}
+.engine__eval--black {
+	right: 8px;
+	color: #eee;
+}
+.engine__lines {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+/* every row has the height of two lines of text, with or without a variation */
+.engine__line {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: calc(2 * 1.35em + 10px);
+	padding: 5px 8px;
+	box-sizing: border-box;
+	overflow: hidden;
+	background-color: rgba(0, 0, 0, 0.3);
+	border-left: 4px solid #555;
+	border-radius: 4px;
+	color: var(--grayC);
+	font-size: 0.88em;
+	line-height: 1.35;
+	text-align: left;
+	cursor: pointer;
+	transition: background-color 0.2s ease;
+}
+.engine__line:hover {
+	background-color: var(--gray3);
+}
+/* placeholder that keeps the place of a line which has not arrived yet */
+.engine__line--empty,
+.engine__line--empty:hover {
+	background-color: rgba(0, 0, 0, 0.3);
+	color: var(--grayA);
+	cursor: default;
+}
+.engine__line--hidden {
+	visibility: hidden;
+}
+.engine__pv {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+}
+.engine__line[data-rank='1'] {
+	border-left-color: #22cc88;
+}
+.engine__line[data-rank='2'] {
+	border-left-color: #3399dd;
+}
+.engine__line[data-rank='3'] {
+	border-left-color: #e0a030;
+}
+.engine__line[data-rank='4'] {
+	border-left-color: #aa77dd;
+}
+.engine__score {
+	flex: 0 0 52px;
+	color: var(--white);
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+.engine__num {
+	color: var(--grayA);
+}
+.engine__san--first {
+	color: var(--white);
+	font-weight: 700;
+}
+.workspace__btn--on {
+	background-color: #1f6f4f;
+	border-color: #22cc88;
 	color: var(--white);
 }
 /* Promotion chooser covers the editor panel */
@@ -475,9 +676,34 @@ body.tree-mode {
 	width: 100%;
 	height: 100%;
 }
+/* Editor board: pieces are dragged by script (no native image drag, no scrolling on touch) */
+#editor-board {
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+}
+#editor-board img {
+	-webkit-user-drag: none;
+}
+/* Copy of the piece that follows the pointer while dragging */
+.editor-board__ghost {
+	position: fixed;
+	z-index: 2500;
+	pointer-events: none;
+	filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.55));
+}
+/* Square under the dragged piece */
+.editor-board__over {
+	box-shadow: inset 0 0 0 4px var(--highlight-color);
+}
 /* Squares of the editor board: selected piece and its legal moves */
 .editor-board__selected {
-	box-shadow: inset 0 0 0 4px rgba(34, 204, 136, 0.85);
+	box-shadow: inset 0 0 0 4px var(--highlight-color);
+}
+/* chessboard.js paints its own yellow frame on the square being pressed or dragged over */
+#editor-board .highlight1-32417,
+#editor-board .highlight2-9c5d2 {
+	box-shadow: inset 0 0 0 4px var(--highlight-color);
 }
 .editor-board__legal {
 	position: relative;
@@ -490,7 +716,8 @@ body.tree-mode {
 	width: 30%;
 	height: 30%;
 	border-radius: 50%;
-	background-color: rgba(34, 204, 136, 0.7);
+	background-color: var(--highlight-color);
+	opacity: 0.75;
 	transform: translate(-50%, -50%);
 	pointer-events: none;
 }
@@ -498,7 +725,8 @@ body.tree-mode {
 	width: 88%;
 	height: 88%;
 	background-color: transparent;
-	border: 4px solid rgba(34, 204, 136, 0.75);
+	border: 4px solid var(--highlight-color);
+	opacity: 0.85;
 	box-sizing: border-box;
 }
 /* @b Tree
@@ -539,52 +767,6 @@ body.tree-mode {
 	.workspace--show-tree .tree {
 		display: block;
 	}
-}
-/* @b Toolbar
-/*------------------------*/
-.tree__toolbar {
-	position: absolute;
-	top: 10px;
-	right: 10px;
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-}
-.tree__btn {
-	width: 36px;
-	height: 36px;
-	background-color: rgba(0, 0, 0, 0.6);
-	color: var(--grayC);
-	border: 1px solid #444;
-	border-radius: 5px;
-	font-size: 1.2em;
-	cursor: pointer;
-	transition: all 0.3s ease;
-}
-.tree__btn:hover {
-	background-color: var(--gray3);
-	border-color: #666;
-	color: var(--white);
-}
-/* @b HUD (selected line, statistics)
-/*------------------------*/
-.tree__hud {
-	position: absolute;
-	left: 10px;
-	bottom: 10px;
-	max-width: calc(100% - 70px);
-	padding: 6px 10px;
-	background-color: rgba(0, 0, 0, 0.6);
-	border-radius: 5px;
-	color: var(--grayA);
-	font-size: 0.85em;
-	line-height: 1.4;
-	text-align: left;
-	white-space: pre-line;
-	pointer-events: none;
-}
-.tree__hud:empty {
-	display: none;
 }
 /* @b Context menu (right click on a node)
 /*------------------------*/

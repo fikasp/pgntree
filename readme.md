@@ -1,4 +1,4 @@
-# PGNtree
+# ![Logo](src/img/logo.png) PGNtree
 
 PGNtree to prosta i intuicyjna aplikacja webowa, która pozwala na wizualizację partii szachowych z plików PGN, a także na budowanie i edycję drzewa wariantów. Zamiast przeglądać ruchy jeden po drugim, aplikacja renderuje całą partię jako siatkę plansz szachowych, gdzie każda plansza przedstawia pozycję po kolejnym posunięciu.
 
@@ -9,6 +9,8 @@ Aplikację można przetestować pod adresem: **[https://fikasp.github.io/pgngrid
 ## 🔗 Główne funkcje
 
 * **Edytor drzewa wariantów:** Po uruchomieniu aplikacja pokazuje dużą szachownicę i puste drzewo. Każdy wykonany ruch trafia do drzewa (powtórzenie istniejącego ruchu nie tworzy duplikatu, a ruch z wcześniejszej pozycji tworzy nowy wariant). Gałęzie można usuwać z możliwością cofania i ponawiania, a całość zapisać do nowego pliku PGN.
+* **Silnik szachowy:** Przycisk „Silnik” włącza Stockfisha (działa lokalnie w przeglądarce, w osobnym wątku). Pod planszą pojawia się pasek oceny (z perspektywy białych) i lista najlepszych ruchów z ocenami i dalszym przebiegiem, a ruchy są też zaznaczone strzałkami na planszy. Liczbę propozycji (1–4), głębokość analizy i strzałki ustawia się w ustawieniach. Kliknięcie propozycji dodaje ten ruch do drzewa.
+* **Nazwy debiutów:** Pod planszą edytora i jako podpisy na węzłach drzewa (tam, gdzie nazwa się zmienia) wyświetlana jest nazwa debiutu z kodem ECO, rozpoznawana po pozycji, więc transpozycje dostają tę samą nazwę. Gdy bieżąca pozycja nie ma własnej nazwy, pokazywana jest ostatnia rozpoznana na tej drodze (przygaszona).
 * **Wczytywanie plików PGN:** Przeciągnij plik w dowolne miejsce okna, wklej tekst (`Ctrl+V`) albo wybierz plik z komputera. Aplikacja obsługuje pliki z wieloma partiami, umożliwiając łatwe przełączanie się między nimi.
 * **Wizualizacja:** Każdy ruch w partii jest renderowany na osobnej planszy, co tworzy widok "siatki" postępu gry.
 * **Widok drzewa wariantów:** Plik PGN (także z wariantami, komentarzami i NAG-ami) jest wyświetlany jako drzewo, w którym każdy węzeł to miniplansza. Wiele partii można scalić w jedno drzewo debiutowe (liczba partii przechodzących przez węzeł jest widoczna na planszy), a nawigacja przypomina program CAD: przesuwanie, zoom względem kursora i „dopasuj do całości".
@@ -36,9 +38,9 @@ Przełącznik „Siatka / Drzewo" znajduje się w nagłówku (ikona obok obrotu 
 | Akcja | Sterowanie |
 | --- | --- |
 | Przesuwanie widoku | przeciągnięcie myszą lub palcem (także środkowy przycisk myszy) |
-| Zoom | kółko myszy względem kursora, szczypanie palcami, przyciski `+` / `−` |
-| Dopasuj do całego drzewa | klawisz `F`, przycisk ⤢ lub dwuklik środkowym przyciskiem myszy |
-| Wróć do pozycji startowej | klawisz `Home` lub przycisk ⌂ |
+| Zoom | kółko myszy względem kursora, szczypanie palcami, przyciski `+` / `−` na górnym pasku |
+| Dopasuj do całego drzewa | klawisz `F`, przycisk ⤢ na górnym pasku lub dwuklik środkowym przyciskiem myszy |
+| Wróć do pozycji startowej | klawisz `Home` lub przycisk ⌂ na górnym pasku |
 | Zaznacz węzeł | kliknięcie (podświetla ścieżkę od pozycji startowej) |
 | Otwórz powiększoną planszę | dwuklik lub `Enter` (modal z listą ruchów, linia jest kontynuowana pierwszymi wariantami) |
 | Poruszanie się po drzewie | strzałki (w układzie poziomym: ← rodzic, → następny ruch, ↑/↓ warianty) |
@@ -62,6 +64,18 @@ Na wąskich ekranach plansza i drzewo przełączają się zakładkami. Przy niez
 
 W ustawieniach można wybrać **układ drzewa** (poziomy lub pionowy). Miniplansze są rysowane bezpośrednio na elemencie `<canvas>` z poziomami szczegółowości (przy oddaleniu zostają same kolorowe pola, figury pojawiają się po przybliżeniu) i tylko dla widocznych węzłów, dzięki czemu drzewa z tysiącami pozycji pozostają płynne.
 
+## 📚 Książka debiutów
+
+Nazwy pochodzą z projektu [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings), udostępnionego jako domena publiczna (CC0 1.0). Dane są zapisane w pliku `openings.js` (ok. 3,9 tys. pozycji), więc aplikacja nie łączy się z internetem. Nazwy są po angielsku, zgodnie z oryginałem. Aby odświeżyć dane, zainstaluj `chess.js` (`npm i chess.js@0.10.3`) i uruchom `node build-openings.js`; skrypt pobiera pliki z GitHuba i generuje nowy `openings.js`.
+
+## 🤖 Silnik szachowy
+
+Analiza korzysta z [Stockfish.js](https://github.com/nmrugg/stockfish.js) (Stockfish 19, wariant *lite, single-threaded*, WASM). Pliki `stockfish-19-lite-single.js` i `stockfish-19-lite-single.wasm` (razem ok. 1,9 MB) muszą leżeć w folderze `vendor/stockfish/`, w tym samym katalogu co plik `Copying.txt` z licencją. Ten wariant nie wymaga żadnej konfiguracji serwera i działa na GitHub Pages.
+
+* Silnik uruchamia się dopiero po kliknięciu „Silnik” i jest zatrzymywany po wyłączeniu oraz w widoku siatki.
+* Aplikację trzeba otwierać przez serwer `http(s)` (np. GitHub Pages albo rozszerzenie typu Live Server). Z pliku (`file://`) przeglądarki nie uruchomią Web Workera.
+* Stockfish jest udostępniany na licencji **GPL-3.0**. Jeśli publikujesz aplikację razem z tymi plikami, zachowaj plik `Copying.txt` i odnośnik do źródeł (linki powyżej).
+
 ## ⚙️ Zastosowane technologie 
 
 * **HTML5:** Struktura.
@@ -74,6 +88,30 @@ W ustawieniach można wybrać **układ drzewa** (poziomy lub pionowy). Miniplans
 * **`Font Awesome`:** Biblioteka ikon.
 
 ## ⏱️ Historia wersji 
+
+* **v2.8 (2026-12-22):** 
+    * Nowa nazwa aplikacji: PGNtree (wcześniej PGNgrid).
+    * Własne przeciąganie bierek na planszy edytora: zwykłe kliknięcie nie ukrywa już bierki i nie uruchamia animacji powrotu, więc bierka nie miga.
+    * Pasek oceny silnika zachowuje ostatnią wartość (przygaszoną), dopóki nowa pozycja nie ma wiarygodnej oceny, zamiast chwilowo wracać do środka.
+
+* **v2.7 (2026-12-20):** 
+    * Stała wysokość bloków pod planszą edytora (zarezerwowane wiersze silnika, nazwa debiutu w dwóch liniach), więc plansza nie zmienia rozmiaru przy wykonywaniu ruchów.
+    * Ramka zaznaczonej bierki, kropki dostępnych pól i pierścienie bić używają koloru akcentu („Kolor podświetlenia”); żółte podświetlenie biblioteki chessboard.js zastąpione tym samym kolorem.
+
+* **v2.6 (2026-12-20):** 
+    * Przyciski widoku drzewa (przybliż, oddal, dopasuj, pozycja startowa) przeniesione na górny pasek, po prawej stronie.
+    * Usunięte pole informacyjne w rogu drzewa (nazwa debiutu i linia ruchów, liczba ruchów, zoom, znacznik edycji).
+
+* **v2.5 (2026-12-20):** 
+    * Plansza edytora dopasowuje rozmiar do wysokości okna: razem z nawigacją, nazwą debiutu i listą propozycji silnika zawsze mieści się na stronie, bez paska przewijania (zmniejsza się, gdy przybywa wierszy silnika).
+
+* **v2.4 (2026-12-18):** 
+    * Silnik szachowy Stockfish: ocena pozycji, 1–4 proponowane ruchy z wariantami i strzałki na planszy.
+    * Ustawienia silnika: liczba propozycji, głębokość analizy, strzałki.
+
+* **v2.3 (2026-12-18):** 
+    * Nazwy debiutów (kod ECO) z książki lichess-org/chess-openings: pod planszą edytora, w pasku informacyjnym i na węzłach drzewa.
+    * Nowy plik `openings.js` z danymi oraz skrypt `build-openings.js` do ich odświeżania.
 
 * **v2.2 (2026-12-18):** 
     * Ruchy na planszy edytora także przez dwa kliknięcia (zaznaczenie bierki z podświetleniem dostępnych pól, potem pole docelowe).
@@ -133,4 +171,4 @@ W ustawieniach można wybrać **układ drzewa** (poziomy lub pionowy). Miniplans
 
 Jeśli masz pytania lub sugestie skontaktuj się ze mną pod adresem [fikasp@gmail.com](mailto:fikasp@gmail.com).
 
-Dziękuję za korzystanie z mojej interaktywnej aplikacji!
+Dziękuję za korzystanie z mojej interaktywnej aplikacji!
